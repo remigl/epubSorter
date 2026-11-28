@@ -7,16 +7,16 @@ EPUB Librarian prend un dossier rempli d'EPUB et de PDF mal nommés (`978…epub
 
 ```text
 D:\Bibliotheque\
-├── Fiction\
-│   ├── Fantasy\
-│   │   └── Tolkien, J.R.R\
-│   │       ├── Tolkien, J.R.R. - Le Seigneur des Anneaux - 01 - La Communauté de l'Anneau.epub
-│   │       └── Tolkien, J.R.R. - Le Seigneur des Anneaux - 02 - Les Deux Tours.epub
-│   └── Science-Fiction\
-│       └── Asimov, Isaac\
-│           └── Asimov, Isaac - Fondation - 01 - Fondation.epub
-├── Non-Fiction\
-│   └── Histoire\
+├── Fantasy\
+│   └── Tolkien, J.R.R\
+│       ├── Tolkien, J.R.R. - Le Seigneur des Anneaux - 01 - La Communauté de l'Anneau.epub
+│       └── Tolkien, J.R.R. - Le Seigneur des Anneaux - 02 - Les Deux Tours.epub
+├── Science-Fiction\
+│   └── Asimov, Isaac\
+│       └── Asimov, Isaac - Fondation - 01 - Fondation.epub
+├── Littérature générale\
+│   └── Dostoïevski, Fiodor\     ← aussi les livres signés « Fyodor Dostoevsky », « Dostojewski »…
+├── Histoire\
 ├── Doublons\        ← copies en double (jamais supprimées)
 └── A Trier\         ← livres que le programme n'a pas su identifier avec assez de confiance
 ```
@@ -25,6 +25,20 @@ Rien n'est déplacé avant votre validation, rien n'est jamais supprimé ni écr
 peut être annulée.
 
 ---
+
+## Un auteur = un dossier
+
+Les livres d'un même auteur ne sont pas toujours signés de la même façon (« Fiodor Dostoïevski »,
+« Fédor Dostoievski », « Fyodor Dostoevsky », « Dostojewski »…). Au moment de proposer le rangement, l'app regroupe
+ces variantes (translittérations, accents, initiales, patronyme) et utilise **l'orthographe la plus fréquente dans
+votre bibliothèque**. Les personnes différentes qui partagent un nom restent séparées grâce au prénom
+(« Brontë, Charlotte » / « Brontë, Emily », « Dumas, Alexandre » / « Dumas, Alexandre, fils »).
+
+- Pour imposer un nom : sélectionnez un livre, corrigez l'auteur, gardez « Utiliser ce nom pour tous les livres de
+  cet auteur » coché. Le choix est mémorisé.
+- Liste des regroupements : menu *Bibliothèque → Auteurs unifiés…*, ou `epub-librarian authors D:\Livres`
+  (`--rename "Dostoevsky, Fyodor" "Dostoïevski, Fiodor"` pour renommer en ligne de commande).
+- Désactivable : *Réglages → Organisation* (`organization.unify_authors`). Les EPUB ne sont jamais modifiés.
 
 ## PDF
 
@@ -253,7 +267,8 @@ EPUB ─► extraction (zip/OPF/NCX/nav, lecture seule)
   automatiquement. Numéro de tome utilisé seulement si sa confiance ≥ 0,80 ; série si ≥ 0,70.
 - **Taxonomie contrôlée** : ~10 types, 10 genres de fiction, 15 sujets de non-fiction. Les sous-genres
   (*Cyberpunk, Space Opera, Dystopie, Uchronie…*) sont des alias rattachés à un genre parent : ils ne créent jamais de
-  dossier. Profondeur maximale configurable (3 par défaut : Type / Genre / Auteur).
+  dossier. Arborescence par défaut : **Genre / Auteur / fichier** (le niveau Fiction / Non-Fiction et les dossiers de
+  série sont optionnels). Poésie, Théâtre, BD, Manga… servent directement de « genre ».
 - **Doublons** : exacts (SHA-256), même ISBN, même titre + même auteur, titres très proches, traductions (titre
   original fourni par le LLM, ou langue différente). Les tomes différents d'une série ne sont jamais des doublons.
   La « meilleure » copie est choisie selon EPUB 3, couverture, ISBN, description, taille, déjà rangée…
@@ -275,11 +290,12 @@ library:
   destination_directory: ""
   formats: [epub, pdf]
 organization:
-  max_depth: 3
-  group_by_type: true
+  max_depth: 2                 # Genre / Auteur
+  group_by_type: false         # true : ajoute Fiction / Non-Fiction au-dessus des genres
   group_by_genre: true
   group_by_author: true
-  group_by_series: true        # dossier de série si max_depth le permet (4)
+  group_by_series: false       # dossier de série (augmenter max_depth)
+  unify_authors: true          # un seul dossier par auteur, quelle que soit l'orthographe
   min_books_per_genre: 1       # >1 : fusionne les petits genres dans « Autres genres » / « Divers »
   mode: move                   # move | copy
   unsorted_folder: A Trier

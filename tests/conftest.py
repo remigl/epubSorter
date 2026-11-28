@@ -128,6 +128,12 @@ KNOWLEDGE = {
     "cuisine de nos grands meres": dict(
         title="La Cuisine de nos grands-mères", authors=[], type="nonfiction", genre="cooking"
     ),
+    "crime et chatiment": dict(
+        title="Crime et Châtiment", authors=["Fiodor Dostoïevski"], type="fiction", genre="literary"
+    ),
+    "freres karamazov": dict(
+        title="Les Frères Karamazov", authors=["Fyodor Dostoevsky"], type="fiction", genre="literary"
+    ),
     "comte de monte cristo": dict(
         title="Le Comte de Monte-Cristo", authors=["Alexandre Dumas"], type="fiction", genre="adventure"
     ),

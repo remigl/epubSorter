@@ -17,7 +17,7 @@ from collections import defaultdict
 from epub_librarian.config.settings import DuplicateSettings
 from epub_librarian.core.models import BookFile, Classification, DuplicateGroup
 from epub_librarian.core.text import similarity
-from epub_librarian.metadata.authors import authors_match, surname_key
+from epub_librarian.metadata.authors import authors_match, surname_translit_key
 from epub_librarian.metadata.titles import title_key
 
 
@@ -121,7 +121,7 @@ def detect_duplicates(
         for s in shas:
             c = cls[s]
             if c.title and c.authors:
-                buckets[surname_key(c.authors[0])].append(s)
+                buckets[surname_translit_key(c.authors[0])].append(s)
         for members in buckets.values():
             for i, a in enumerate(members):
                 ca = cls[a]

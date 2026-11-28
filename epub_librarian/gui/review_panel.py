@@ -8,6 +8,7 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QFrame,
@@ -35,6 +36,7 @@ class ReviewPanel(QFrame):
     validate_requested = Signal()
     ignore_requested = Signal()
     overrides_submitted = Signal(str, dict)  # sha256, overrides
+    author_renamed = Signal(str, str)  # current name, new name (whole library)
     open_folder_requested = Signal(str)
 
     def __init__(self, taxonomy: Taxonomy, parent: QWidget | None = None) -> None:
@@ -67,6 +69,11 @@ class ReviewPanel(QFrame):
         self.title_edit = QLineEdit()
         self.authors_edit = QLineEdit()
         self.authors_edit.setPlaceholderText("Nom, Prénom ; Nom, Prénom")
+        self.author_everywhere = QCheckBox("Utiliser ce nom pour tous les livres de cet auteur")
+        self.author_everywhere.setChecked(True)
+        self.author_everywhere.setToolTip(
+            "Toutes les orthographes de cet auteur (ex. Dostoevsky, Dostoïevski…) seront rangées sous ce nom."
+        )
         self.series_edit = QLineEdit()
         self.number_edit = QLineEdit()
         self.number_edit.setPlaceholderText("ex. 1")
@@ -81,6 +88,7 @@ class ReviewPanel(QFrame):
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         form.addRow("Titre détecté :", self.title_edit)
         form.addRow("Auteur(s) :", self.authors_edit)
+        form.addRow("", self.author_everywhere)
         series_row = QHBoxLayout()
         series_row.addWidget(self.series_edit, 1)
         series_row.addWidget(QLabel("Tome :"))
@@ -232,8 +240,13 @@ class ReviewPanel(QFrame):
         if title != (c.title or ""):
             ov["title"] = title or None
         authors = [a.strip() for a in self.authors_edit.text().split(";") if a.strip()]
+        renamed = False
         if authors != c.authors:
-            ov["authors"] = authors
+            if self.author_everywhere.isChecked() and len(authors) == 1 and len(c.authors) == 1:
+                self.author_renamed.emit(c.authors[0], authors[0])
+                renamed = True
+            else:
+                ov["authors"] = authors
         series = self.series_edit.text().strip()
         if series != (c.series or ""):
             ov["series"] = series or None
@@ -250,7 +263,7 @@ class ReviewPanel(QFrame):
         gid = self.genre_combo.currentData()
         if gid != c.genre:
             ov["genre"] = gid
-        if ov:
+        if ov or renamed:
             self.overrides_submitted.emit(p.sha256, ov)
 
 

@@ -178,6 +178,25 @@ BOOKS = [
             identifier="urn:uuid:demo-17",
         ),
     ),
+    # The same author spelled two different ways: one single folder.
+    (
+        "Crime et Châtiment.epub",
+        dict(
+            title="Crime et Châtiment",
+            authors=["Fiodor Dostoïevski"],
+            subjects=["Classique"],
+            identifier="urn:uuid:demo-18",
+        ),
+    ),
+    (
+        "Karamazov.epub",
+        dict(
+            title="Les Frères Karamazov",
+            authors=["Fyodor Dostoevsky"],
+            subjects=["Classics"],
+            identifier="urn:uuid:demo-19",
+        ),
+    ),
 ]
 
 

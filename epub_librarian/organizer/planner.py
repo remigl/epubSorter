@@ -82,6 +82,9 @@ class Planner:
                 gf = self.taxonomy.misc_folder(cls.book_type)
             if gf:
                 parts.append(gf)
+        elif not org.group_by_type and type_folder:
+            # Types without genres (Poésie, Théâtre, BD, Manga...) act as the "genre" level.
+            parts.append(type_folder)
         if org.group_by_author:
             parts.append(cls.authors[0] if cls.authors else org.unknown_author)
         if org.group_by_series and cls.series:

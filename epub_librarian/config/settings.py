@@ -17,6 +17,9 @@ from epub_librarian.core.paths import default_config_path
 log = get_logger("config")
 
 
+CONFIG_VERSION = 2
+
+
 @dataclass
 class LibrarySettings:
     source_directory: str = ""
@@ -26,11 +29,14 @@ class LibrarySettings:
 
 @dataclass
 class OrganizationSettings:
-    max_depth: int = 3
-    group_by_type: bool = True
+    # Default tree: Genre / Auteur / fichier ("Science-Fiction/Asimov, Isaac/...").
+    max_depth: int = 2
+    group_by_type: bool = False  # adds a first level "Fiction" / "Non-Fiction"
     group_by_genre: bool = True
     group_by_author: bool = True
-    group_by_series: bool = True
+    group_by_series: bool = False  # a folder per series (needs max_depth large enough)
+    # One folder per person whatever the spelling (Dostoïevski / Dostoevsky / Dostojewski...)
+    unify_authors: bool = True
     # Adaptive taxonomy: a genre folder that would hold fewer books than this is merged into
     # the type's "misc" folder, to avoid nearly empty folders. 1 = disabled (default: the
     # controlled taxonomy already bounds the number of folders, and folders stay stable).
@@ -137,6 +143,7 @@ class AppConfig:
     database: DatabaseSettings = field(default_factory=DatabaseSettings)
     search: SearchSettings = field(default_factory=SearchSettings)
     taxonomy: dict[str, Any] = field(default_factory=dict)  # overrides of the default taxonomy
+    config_version: int = CONFIG_VERSION
 
     # ------------------------------------------------------------------ helpers
     def to_dict(self) -> dict[str, Any]:
@@ -145,7 +152,15 @@ class AppConfig:
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "AppConfig":
         cfg = cls()
-        _merge_into(cfg, data or {})
+        data = data or {}
+        _merge_into(cfg, data)
+        if int(data.get("config_version", 1) or 1) < 2:
+            # v1 files were written with the old default tree Type / Genre / Auteur / Série:
+            # switch to Genre / Auteur unless the user had customised the tree.
+            o = cfg.organization
+            if o.group_by_type and o.max_depth == 3:
+                o.group_by_type, o.group_by_series, o.max_depth = False, False, 2
+            cfg.config_version = CONFIG_VERSION
         cfg.validate()
         return cfg
 

@@ -198,6 +198,7 @@ class MainWindow(QMainWindow):
         self.review.validate_requested.connect(self.validate_current)
         self.review.ignore_requested.connect(self.ignore_current)
         self.review.overrides_submitted.connect(self._on_overrides)
+        self.review.author_renamed.connect(self._on_author_renamed)
         self.review.open_folder_requested.connect(self._open_folder)
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -258,6 +259,10 @@ class MainWindow(QMainWindow):
             if key:
                 a.setShortcut(QKeySequence(key))
             m.addAction(a)
+        v = self.menuBar().addMenu("&Bibliothèque")
+        a = QAction("Auteurs unifiés…", self)
+        a.triggered.connect(self._show_author_groups)
+        v.addAction(a)
         h = self.menuBar().addMenu("&Aide")
         a = QAction("Raccourcis clavier", self)
         a.triggered.connect(self._show_shortcuts)
@@ -510,11 +515,16 @@ class MainWindow(QMainWindow):
                 self.model.set_selected(self.proxy.mapToSource(self.proxy.index(i, 0)).row(), True)
         self._update_buttons()
 
+    def _on_author_renamed(self, current: str, new: str) -> None:
+        n = self.service.rename_author(current, new, self.analysis)
+        self.status.setText(f"« {new} » sera utilisé pour toutes les orthographes de cet auteur ({n})")
+
     def _on_overrides(self, sha256: str, overrides: dict) -> None:
-        merged = dict(self.service.db.get_overrides(sha256))
-        merged.update(overrides)
-        self.service.set_overrides(sha256, merged)
-        log.info("Correction manuelle enregistrée (%s)", ", ".join(overrides))
+        if overrides:
+            merged = dict(self.service.db.get_overrides(sha256))
+            merged.update(overrides)
+            self.service.set_overrides(sha256, merged)
+            log.info("Correction manuelle enregistrée (%s)", ", ".join(overrides))
         self._rebuild_plan()
         row = self._current_source_row()
         p = self.model.proposal(row)
@@ -666,6 +676,30 @@ class MainWindow(QMainWindow):
                 w.writerow([int(p.selected), p.action.value, f"{p.confidence:.2f}", p.level.value, p.source_path,
                             p.destination_path or "", " | ".join(p.notes)])  # fmt: skip
         self.status.setText(f"Aperçu exporté : {path}")
+
+    def _show_author_groups(self) -> None:
+        if self.analysis is None:
+            QMessageBox.information(self, "Auteurs", "Lancez d'abord une analyse.")
+            return
+        groups = [g for g in self.service.author_groups(self.analysis) if g.merged or g.user_choice]
+        if not groups:
+            text = "Aucune variante d'orthographe détectée."
+        else:
+            text = "\n\n".join(
+                f"{g.canonical}{'  (choisi par vous)' if g.user_choice else ''}\n"
+                + "\n".join(
+                    f"   ← {v} ({n} livre{'s' if n > 1 else ''})" for v, n in g.variants.most_common()
+                )
+                for g in groups
+            )
+            text += ("\n\nPour changer le nom retenu : sélectionnez un livre, corrigez l'auteur et gardez "
+                     "« Utiliser ce nom pour tous les livres de cet auteur » coché.")  # fmt: skip
+        dlg = QMessageBox(self)
+        dlg.setWindowTitle("Auteurs unifiés")
+        dlg.setText(f"{len(groups)} auteur(s) écrit(s) de plusieurs façons, rangé(s) dans un seul dossier :")
+        dlg.setDetailedText(text)
+        dlg.setInformativeText(text[:1500] + ("…" if len(text) > 1500 else ""))
+        dlg.exec()
 
     def _show_shortcuts(self) -> None:
         QMessageBox.information(

@@ -558,7 +558,7 @@ DEFAULT_TAXONOMY: dict[str, Any] = {
     },
     # Folder used for a type when its genre is unknown, or when a genre is too small
     # (organization.min_books_per_genre).
-    "misc_genre_folder": {"fiction": "Autres genres", "nonfiction": "Divers"},
+    "misc_genre_folder": {"fiction": "Autres romans", "nonfiction": "Divers"},
 }
 
 

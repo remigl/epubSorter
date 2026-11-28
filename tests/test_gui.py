@@ -61,9 +61,9 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
 
     w.start_analysis()
     _wait(w, qapp)
-    assert w.plan is not None and w.model.rowCount() == 24
-    assert w.proxy.rowCount() == 24
-    assert "24" in w.summary_label.text()
+    assert w.plan is not None and w.model.rowCount() == 26
+    assert w.proxy.rowCount() == 26
+    assert "26" in w.summary_label.text()
 
     # filters and search
     w._set_filter("duplicates")
@@ -81,6 +81,16 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
     w.review.submit()
     p = w.model.proposal(w.model.row_of(str(src / "polar.epub")))
     assert "Thriller" in p.folder_parts and p.selected
+
+    # rename an author for the whole library (all spellings)
+    row = w.model.row_of(str(src / "Karamazov.epub"))
+    w.table.setCurrentIndex(w.proxy.mapFromSource(w.model.index(row, 3)))
+    assert w.review.author_everywhere.isChecked()
+    w.review.authors_edit.setText("Dostoïevski, Fédor")
+    w.review.submit()
+    for name in ("Karamazov.epub", "Crime et Châtiment.epub"):
+        q = w.model.proposal(w.model.row_of(str(src / name)))
+        assert q.folder_parts[-1] == "Dostoïevski, Fédor"
 
     # keyboard-like actions
     w.validate_current()

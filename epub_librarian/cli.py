@@ -252,6 +252,34 @@ def cmd_duplicates(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_authors(args: argparse.Namespace) -> int:
+    svc = _build_service(args)
+    if args.rename:
+        old, new = args.rename
+        n = svc.rename_author(old, new)
+        print(f"« {new} » sera utilisé pour {n} orthographe(s) de cet auteur.")
+        if not args.source:
+            return 0
+    if not args.source:
+        print("Indiquez un dossier source pour lister les auteurs (ou --rename ANCIEN NOUVEAU).")
+        return 1
+    res = svc.analyze(args.source, _progress_printer(not args.quiet))
+    groups = svc.author_groups(res)
+    shown = groups if args.all else [g for g in groups if g.merged or g.user_choice]
+    for g in shown:
+        total = sum(g.variants.values())
+        print(
+            f"{g.canonical}  ({total} livre{'s' if total > 1 else ''}){'  [choisi]' if g.user_choice else ''}"
+        )
+        if g.merged:
+            for v, n in g.variants.most_common():
+                print(f"   ← {v} ({n})")
+    print(
+        f"\n{len(groups)} auteur(s), dont {sum(1 for g in groups if g.merged)} écrit(s) de plusieurs façons."
+    )
+    return 0
+
+
 def cmd_config(args: argparse.Namespace) -> int:
     path = args.config or str(default_config_path())
     cfg = load_config(path)
@@ -414,6 +442,14 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("duplicates", help="liste les doublons exacts et probables")
     s.add_argument("source")
     s.set_defaults(func=cmd_duplicates)
+
+    s = sub.add_parser(
+        "authors", help="auteurs unifiés (variantes d'orthographe) ; renommer un auteur partout"
+    )
+    s.add_argument("source", nargs="?")
+    s.add_argument("--all", action="store_true", help="lister aussi les auteurs sans variante")
+    s.add_argument("--rename", nargs=2, metavar=("ANCIEN", "NOUVEAU"))
+    s.set_defaults(func=cmd_authors)
 
     s = sub.add_parser("config", help="configuration")
     s.add_argument("action", choices=["show", "path", "init", "set"])

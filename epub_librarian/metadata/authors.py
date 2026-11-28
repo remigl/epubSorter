@@ -145,6 +145,14 @@ def author_key(name: str | None) -> str:
     return compact(canon) if canon else ""
 
 
+def surname_translit_key(name: str | None) -> str:
+    """Surname key insensitive to transliteration ("Dostoïevski" == "Dostoevsky")."""
+    from epub_librarian.metadata.author_resolver import translit_key
+
+    canon = canonical_author(name) if name else None
+    return translit_key(canon.split(",")[0]) if canon else ""
+
+
 def surname_key(name: str | None) -> str:
     canon = canonical_author(name) if name else None
     return compact(canon.split(",")[0]) if canon else ""
@@ -157,14 +165,13 @@ def authors_match(a: str | None, b: str | None) -> bool:
         return False
     if compact(ca) == compact(cb):
         return True
+    from epub_librarian.metadata.author_resolver import _given_compatible, translit_key
+
     sa, _, ga = ca.partition(",")
     sb, _, gb = cb.partition(",")
-    if compact(sa) != compact(sb):
+    if compact(sa) != compact(sb) and translit_key(sa) != translit_key(sb):  # Dostoïevski ~ Dostoevsky
         return False
-    ga_f, gb_f = fold(ga), fold(gb)
-    if not ga_f or not gb_f:
-        return True
-    return ga_f[0] == gb_f[0]
+    return _given_compatible(ga.split(",")[0], gb.split(",")[0])
 
 
 def normalize_author_list(names: list[str]) -> list[str]:

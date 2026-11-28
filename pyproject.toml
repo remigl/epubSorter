@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "epub-librarian"
-version = "0.2.0"
+version = "0.3.0"
 description = "Gestionnaire local et réversible de bibliothèque EPUB et PDF, assisté par un LLM local"
 readme = "README.md"
 license = "MIT"

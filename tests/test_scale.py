@@ -47,7 +47,7 @@ def test_thousands_of_books(tmp_path):
     second = time.monotonic() - t0
     assert plan.stats()["total"] == N
     assert len({p.destination_path for p in plan.proposals}) == N  # no two books share a destination
-    folders = {tuple(p.folder_parts[:2]) for p in plan.proposals}
+    folders = {p.folder_parts[0] for p in plan.proposals}
     assert len(folders) <= 12  # controlled taxonomy: no folder explosion
     print(f"\n{N} livres : 1re analyse {first:.1f}s, 2e (cache) {second:.1f}s")
     assert second < first

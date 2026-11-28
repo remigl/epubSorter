@@ -335,6 +335,13 @@ class Database:
                 (key, canonical or key, canonical),
             )
 
+    def author_aliases(self) -> dict[str, str]:
+        """compact(variant) -> spelling chosen by the user."""
+        rows = self._all(
+            "SELECT key, user_override FROM authors WHERE user_override IS NOT NULL AND user_override != ''"
+        )
+        return {r["key"]: r["user_override"] for r in rows}
+
     def known_surnames(self) -> set[str]:
         from epub_librarian.core.text import compact
 

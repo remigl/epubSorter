@@ -6,6 +6,7 @@ UI -> LibraryService -> (scanner, classifier, duplicates, planner, safe filesyst
 from __future__ import annotations
 
 import os
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,6 +28,7 @@ from epub_librarian.core.models import (
 )
 from epub_librarian.core.paths import default_database_path
 from epub_librarian.core.scanner import INTERNAL_DIR, ScanResult, scan_directory
+from epub_librarian.core.text import compact
 from epub_librarian.database.db import Database
 from epub_librarian.duplicates.detector import detect_duplicates
 from epub_librarian.filesystem.hashing import sha256_file
@@ -35,6 +37,8 @@ from epub_librarian.filesystem.safe_ops import norm, remove_empty_dirs, safe_mov
 from epub_librarian.formats import extensions_for
 from epub_librarian.llm.base import LocalLLMProvider
 from epub_librarian.llm.factory import create_provider
+from epub_librarian.metadata.author_resolver import AuthorGroup, resolve_authors
+from epub_librarian.metadata.authors import canonical_author
 from epub_librarian.organizer.planner import Plan, Planner
 
 log = get_logger("service")
@@ -154,9 +158,63 @@ class LibraryService:
     def build_plan(self, analysis: AnalysisResult, destination: str, source: str | None = None) -> Plan:
         if not destination:
             raise LibrarianError("Aucun dossier de destination choisi")
-        return self.planner.build(
-            analysis.books, analysis.classifications, analysis.duplicates, source or "", destination
+        classifications = (
+            self.unify_authors(analysis)
+            if self.config.organization.unify_authors
+            else analysis.classifications
         )
+        return self.planner.build(
+            analysis.books, classifications, analysis.duplicates, source or "", destination
+        )
+
+    # ------------------------------------------------------------------ authors
+    def author_groups(self, analysis: AnalysisResult) -> list[AuthorGroup]:
+        usage: Counter[str] = Counter()
+        for b in analysis.books:
+            c = analysis.classifications.get(b.sha256)
+            if c is not None:
+                for a in c.authors:
+                    usage[a] += 1
+        _, groups = resolve_authors(usage, self.db.author_aliases())
+        return groups
+
+    def unify_authors(self, analysis: AnalysisResult) -> dict[str, Classification]:
+        """One spelling per person across the library (copies: the analysis itself is not modified)."""
+        mapping: dict[str, str] = {}
+        for g in self.author_groups(analysis):
+            for v in g.variants:
+                mapping[v] = g.canonical
+        out: dict[str, Classification] = {}
+        for sha, c in analysis.classifications.items():
+            new_authors = [mapping.get(a, a) for a in c.authors]
+            if new_authors == c.authors:
+                out[sha] = c
+                continue
+            nc = Classification.from_dict(c.to_dict())
+            seen: list[str] = []
+            for a in new_authors:
+                if a not in seen:
+                    seen.append(a)
+            nc.authors = seen
+            changed = [f"« {a} » → « {b} »" for a, b in zip(c.authors, new_authors, strict=False) if a != b]
+            nc.warnings = [*c.warnings, "Auteur unifié : " + ", ".join(changed)]
+            out[sha] = nc
+        return out
+
+    def rename_author(self, current: str, new: str, analysis: AnalysisResult | None = None) -> int:
+        """Use ``new`` for every spelling of the author currently shown as ``current``. Returns the variants count."""
+        new_canon = canonical_author(new) or new.strip()
+        analysis = analysis or self.last_analysis
+        variants = {current}
+        if analysis is not None:
+            for g in self.author_groups(analysis):
+                if g.canonical == current or current in g.variants:
+                    variants |= set(g.variants)
+        for v in variants:
+            self.db.set_author_override(compact(v), new_canon)
+        self.db.set_author_override(compact(new_canon), new_canon)
+        log.info("Auteur renommé partout : %s -> %s (%d variante(s))", current, new_canon, len(variants))
+        return len(variants)
 
     def preview(self, source: str, destination: str, progress: ProgressCallback | None = None,
                 cancel: CancelToken | None = None) -> Plan:  # fmt: skip

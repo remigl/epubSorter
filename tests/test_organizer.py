@@ -116,7 +116,7 @@ def test_plan_levels_and_folders(tmp_path):
     plan = _plan(tmp_path, books, cls)
     a, b, c = plan.proposals
     assert a.level == ConfidenceLevel.HIGH and a.selected
-    assert a.folder_parts == ["Fiction", "Science-Fiction", "Herbert, Frank"]
+    assert a.folder_parts == ["Science-Fiction", "Herbert, Frank"]  # Genre / Auteur / fichier
     assert b.level == ConfidenceLevel.REVIEW and not b.selected
     assert c.level == ConfidenceLevel.LOW and c.action == ProposalAction.UNSORTED and not c.selected
     assert c.destination_path.endswith(os.path.join("A Trier", "c.epub"))
@@ -126,6 +126,7 @@ def test_plan_levels_and_folders(tmp_path):
 def test_max_depth_and_series_folder(tmp_path):
     cfg = AppConfig()
     cfg.organization.max_depth = 4
+    cfg.organization.group_by_type = cfg.organization.group_by_series = True
     books = [_book(tmp_path, "a.epub", "h1")]
     plan = _plan(tmp_path, books, {"h1": _cls(series="Dune", series_number=1)}, cfg=cfg)
     p = plan.proposals[0]
@@ -146,9 +147,7 @@ def test_uncertain_series_number_not_used(tmp_path):
 
 def test_collisions_get_suffix_and_existing_files_are_never_targets(tmp_path):
     books = [_book(tmp_path, "a.epub", "h1"), _book(tmp_path, "b.epub", "h2")]
-    existing = (
-        tmp_path / "lib" / "Fiction" / "Science-Fiction" / "Herbert, Frank" / "Herbert, Frank - Dune.epub"
-    )
+    existing = tmp_path / "lib" / "Science-Fiction" / "Herbert, Frank" / "Herbert, Frank - Dune.epub"
     existing.parent.mkdir(parents=True)
     existing.write_bytes(b"another book")
     plan = _plan(tmp_path, books, {"h1": _cls(), "h2": _cls()})
@@ -159,9 +158,7 @@ def test_collisions_get_suffix_and_existing_files_are_never_targets(tmp_path):
 
 def test_identical_file_already_in_library(tmp_path):
     books = [_book(tmp_path, "a.epub", "h1")]
-    existing = (
-        tmp_path / "lib" / "Fiction" / "Science-Fiction" / "Herbert, Frank" / "Herbert, Frank - Dune.epub"
-    )
+    existing = tmp_path / "lib" / "Science-Fiction" / "Herbert, Frank" / "Herbert, Frank - Dune.epub"
     existing.parent.mkdir(parents=True)
     existing.write_bytes(open(books[0].path, "rb").read())
     import hashlib
@@ -172,7 +169,7 @@ def test_identical_file_already_in_library(tmp_path):
 
 
 def test_already_in_place(tmp_path):
-    lib = tmp_path / "lib" / "Fiction" / "Science-Fiction" / "Herbert, Frank"
+    lib = tmp_path / "lib" / "Science-Fiction" / "Herbert, Frank"
     lib.mkdir(parents=True)
     f = lib / "Herbert, Frank - Dune.epub"
     f.write_bytes(b"x")
@@ -210,8 +207,8 @@ def test_adaptive_genre_folders(tmp_path):
         "h2": _cls(title="Le Hobbit", authors=["Tolkien, J.R.R."], genre="fantasy"),
     }
     parts = [p.folder_parts for p in _plan(tmp_path, books, cls, cfg=cfg).proposals]
-    assert parts[0][1] == "Science-Fiction"
-    assert parts[2][1] == "Autres genres"  # a single fantasy book does not create a folder
+    assert parts[0][0] == "Science-Fiction"
+    assert parts[2][0] == "Autres romans"  # a single fantasy book does not create a folder
 
 
 def test_path_length_limit(tmp_path):
@@ -227,3 +224,22 @@ def test_error_books_are_skipped(tmp_path):
     b = BookFile(str(tmp_path / "bad.epub"), "hx", 1, 0, None, "corrompu")
     p = _plan(tmp_path, [b], {}).proposals[0]
     assert p.action == ProposalAction.SKIP and p.error and not p.selected
+
+
+def test_types_without_genres_are_the_first_level(tmp_path):
+    books = [_book(tmp_path, "a.epub", "h1")]
+    p = _plan(
+        tmp_path, books, {"h1": _cls(book_type="poetry", genre=None, authors=["Baudelaire, Charles"])}
+    ).proposals[0]
+    assert p.folder_parts == ["Poésie", "Baudelaire, Charles"]
+
+
+def test_old_config_files_switch_to_genre_author():
+    old = AppConfig.from_dict(
+        {"organization": {"max_depth": 3, "group_by_type": True, "group_by_series": True}}
+    )
+    assert (old.organization.group_by_type, old.organization.max_depth) == (False, 2)
+    custom = AppConfig.from_dict({"organization": {"max_depth": 4, "group_by_type": True}})
+    assert custom.organization.group_by_type and custom.organization.max_depth == 4  # user choice kept
+    kept = AppConfig.from_dict({"config_version": 2, "organization": {"max_depth": 3, "group_by_type": True}})
+    assert kept.organization.group_by_type

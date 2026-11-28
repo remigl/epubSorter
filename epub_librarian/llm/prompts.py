@@ -23,7 +23,8 @@ Answer with ONE JSON object and nothing else.
 Rules:
 - "title": the real title of THIS edition, in the book's language, without series marker,
   author name, file-name junk ("final", "IMG_", ISBN, "(French Edition)"...).
-- "authors": real authors only (no translator / illustrator / publisher), as "First Last".
+- "authors": real authors only (no translator / illustrator / publisher), as "First Last", spelled exactly as
+  in the metadata when they are given (never translate or re-transliterate a name: "Dostoïevski" stays "Dostoïevski").
 - "type" MUST be one of the type ids below; "genre" MUST be one of the genre ids of that type, or null.
   Put finer labels (e.g. "Cyberpunk", "Space Opera", "Dystopie") in "subgenres", never in "genre".
 - "series" and "series_number" only if the book belongs to a series; series_number is a number.

@@ -142,10 +142,12 @@ class SettingsDialog(QDialog):
         w = QWidget()
         f = QFormLayout(w)
         self.max_depth = _spin(1, 6, o.max_depth)
-        self.g_type = _check("Dossier par type (Fiction, Non-Fiction…)", o.group_by_type)
+        self.g_type = _check("Niveau « Fiction / Non-Fiction » au-dessus des genres", o.group_by_type)
         self.g_genre = _check("Dossier par genre / sujet", o.group_by_genre)
         self.g_author = _check("Dossier par auteur", o.group_by_author)
         self.g_series = _check("Dossier par série (si la profondeur le permet)", o.group_by_series)
+        self.unify = _check("Un seul dossier par auteur, quelle que soit l'orthographe (Dostoïevski / Dostoevsky…)",
+                            o.unify_authors)  # fmt: skip
         self.min_genre = _spin(1, 100, o.min_books_per_genre)
         self.mode = QComboBox()
         self.mode.addItem("Déplacer les fichiers", "move")
@@ -163,7 +165,7 @@ class SettingsDialog(QDialog):
         frow.addStretch(1)
         f.addRow("Formats analysés :", frow)
         f.addRow("Profondeur maximale :", self.max_depth)
-        for cb in (self.g_type, self.g_genre, self.g_author, self.g_series):
+        for cb in (self.g_type, self.g_genre, self.g_author, self.g_series, self.unify):
             f.addRow("", cb)
         f.addRow("Livres min. par genre :", self.min_genre)
         f.addRow("Mode :", self.mode)
@@ -337,6 +339,7 @@ class SettingsDialog(QDialog):
         o.group_by_type, o.group_by_genre = self.g_type.isChecked(), self.g_genre.isChecked()
         o.group_by_author, o.group_by_series = self.g_author.isChecked(), self.g_series.isChecked()
         o.min_books_per_genre = self.min_genre.value()
+        o.unify_authors = self.unify.isChecked()
         o.mode = self.mode.currentData()
         o.unsorted_folder = self.unsorted.text().strip() or "A Trier"
         o.duplicates_folder = self.dups.text().strip() or "Doublons"

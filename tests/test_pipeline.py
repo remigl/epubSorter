@@ -46,21 +46,23 @@ def test_full_cycle_never_loses_a_book(library, service):
     before = _snapshot(src)
     plan = service.preview(str(src), str(dst))
     stats = plan.stats()
-    assert stats["total"] == 24 and stats["errors"] == 2
+    assert stats["total"] == 26 and stats["errors"] == 2
     assert stats["high"] >= 12
 
     by_name = {os.path.basename(p.source_path): p for p in plan.proposals}
     p = by_name["Tolkien - LOTR.epub"]
     assert p.destination_path.endswith(
         os.path.join(
-            "Fiction",
             "Fantasy",
             "Tolkien, J.R.R",
             "Tolkien, J.R.R. - Le Seigneur des Anneaux - 01 - La Communauté de l'Anneau.epub",
         )
     )
-    assert by_name["9782070360536.epub"].folder_parts == ["Fiction", "Science-Fiction", "Asimov, Isaac"]
+    assert by_name["9782070360536.epub"].folder_parts == ["Science-Fiction", "Asimov, Isaac"]
     assert by_name["Fondation (copie).epub"].action == ProposalAction.DUPLICATE
+    # "Fiodor Dostoïevski" and "Fyodor Dostoevsky": one author folder
+    assert by_name["Crime et Châtiment.epub"].folder_parts == by_name["Karamazov.epub"].folder_parts
+    assert by_name["Karamazov.epub"].folder_parts == ["Littérature générale", "Dostoïevski, Fiodor"]
     assert by_name["corrompu.epub"].action == ProposalAction.SKIP
     assert by_name["sans_titre.epub"].action == ProposalAction.UNSORTED
 
@@ -103,7 +105,7 @@ def test_llm_down_everything_still_works(library, tmp_path):
     res = svc.analyze(str(src))
     assert res.llm_disabled_reason
     plan = svc.build_plan(res, str(dst), str(src))
-    assert plan.stats()["total"] == 24
+    assert plan.stats()["total"] == 26
 
 
 def test_overrides_persist(library, service, tmp_path):
@@ -172,14 +174,14 @@ def test_cli_end_to_end(library, tmp_path, capsys, monkeypatch):
     assert "groupe(s) de doublons exacts" in capsys.readouterr().out
     assert cli_main([*base, "analyze", str(src), "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)
-    assert len(rows) == 24
+    assert len(rows) == 26
     assert (
         cli_main(
             [*base, "preview", str(src), "-d", str(dst), "--format", "json", "-o", str(tmp_path / "p.json")]
         )
         == 0
     )
-    assert json.loads((tmp_path / "p.json").read_text())["stats"]["total"] == 24
+    assert json.loads((tmp_path / "p.json").read_text())["stats"]["total"] == 26
     assert not dst.exists()
     # organise without --yes in a non interactive shell is refused
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
