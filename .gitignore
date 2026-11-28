@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+dist/
+
+# PyInstaller / release outputs (scripts in build/ and installer/ are versioned)
+build/_work/
+release/*
+!release/README.md
+installer/Output/
+
+# local models are never committed
+models/*
+!models/README.md
+
+*.sqlite3
+*.log

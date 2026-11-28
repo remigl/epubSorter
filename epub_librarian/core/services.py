@@ -1,0 +1,357 @@
+"""Application services: the single engine used by both the GUI and the CLI.
+
+UI -> LibraryService -> (scanner, classifier, duplicates, planner, safe filesystem) -> SQLite
+"""
+
+from __future__ import annotations
+
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from typing import Any
+
+from epub_librarian.classifier.engine import ClassificationEngine
+from epub_librarian.classifier.taxonomy import Taxonomy
+from epub_librarian.config.settings import AppConfig
+from epub_librarian.core.errors import CancelledError, FileOperationError, LibrarianError
+from epub_librarian.core.events import CancelToken, ProgressCallback, safe_progress
+from epub_librarian.core.logging_setup import get_logger
+from epub_librarian.core.models import (
+    ApplyResult,
+    BookFile,
+    Classification,
+    DuplicateGroup,
+    Proposal,
+    ProposalAction,
+    UndoResult,
+)
+from epub_librarian.core.paths import default_database_path
+from epub_librarian.core.scanner import INTERNAL_DIR, ScanResult, scan_directory
+from epub_librarian.database.db import Database
+from epub_librarian.duplicates.detector import detect_duplicates
+from epub_librarian.filesystem.hashing import sha256_file
+from epub_librarian.filesystem.journal import JsonlJournal
+from epub_librarian.filesystem.safe_ops import norm, remove_empty_dirs, safe_move
+from epub_librarian.llm.base import LocalLLMProvider
+from epub_librarian.llm.factory import create_provider
+from epub_librarian.organizer.planner import Plan, Planner
+
+log = get_logger("service")
+
+
+@dataclass
+class AnalysisResult:
+    scan: ScanResult
+    classifications: dict[str, Classification] = field(default_factory=dict)  # sha256 -> (with overrides)
+    duplicates: list[DuplicateGroup] = field(default_factory=list)
+    llm_disabled_reason: str | None = None
+    stats: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def books(self) -> list[BookFile]:
+        return self.scan.books
+
+
+class LibraryService:
+    def __init__(
+        self,
+        config: AppConfig,
+        db: Database | None = None,
+        provider: LocalLLMProvider | None | str = "auto",
+    ) -> None:
+        self.config = config
+        self.db = db or Database(config.database.path or default_database_path())
+        self.taxonomy = Taxonomy.from_config(config.taxonomy)
+        self.provider = create_provider(config.llm) if provider == "auto" else provider  # type: ignore[assignment]
+        self.planner = Planner(config, self.taxonomy)
+        self.last_analysis: AnalysisResult | None = None
+        self.recover_interrupted()
+
+    def reconfigure(self, config: AppConfig, provider: LocalLLMProvider | None | str = "auto") -> None:
+        self.config = config
+        self.taxonomy = Taxonomy.from_config(config.taxonomy)
+        self.provider = create_provider(config.llm) if provider == "auto" else provider  # type: ignore[assignment]
+        self.planner = Planner(config, self.taxonomy)
+
+    def engine(self) -> ClassificationEngine:
+        return ClassificationEngine(self.config, self.taxonomy, self.db, self.provider)
+
+    # ------------------------------------------------------------------ scan / analyze
+    def scan(
+        self, source: str, progress: ProgressCallback | None = None, cancel: CancelToken | None = None
+    ) -> ScanResult:
+        if not os.path.isdir(source):
+            raise LibrarianError(f"Dossier introuvable : {source}")
+        return scan_directory(source, self.db, self.config.analysis.workers, progress, cancel)
+
+    def analyze(
+        self,
+        source: str,
+        progress: ProgressCallback | None = None,
+        cancel: CancelToken | None = None,
+        force: bool = False,
+        library_root: str | None = None,
+    ) -> AnalysisResult:
+        progress = safe_progress(progress)
+        scan = self.scan(source, lambda d, t, m: progress(d, t * 2 if t else 0, f"Lecture : {m}"), cancel)
+        total = len(scan.books)
+        engine = self.engine()
+        classifications: dict[str, Classification] = {}
+        unique: dict[str, BookFile] = {}
+        for b in scan.books:
+            unique.setdefault(b.sha256, b)
+        done = 0
+        workers = self.config.llm.concurrency if self.provider is not None else max(2, (os.cpu_count() or 2))
+        progress(total, total * 2, "Analyse…")
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = {pool.submit(engine.classify, b, cancel, force): sha for sha, b in unique.items()}
+            try:
+                for fut in as_completed(futs):
+                    if cancel:
+                        cancel.raise_if_cancelled()
+                    sha = futs[fut]
+                    try:
+                        classifications[sha] = fut.result()
+                    except CancelledError:
+                        raise
+                    except Exception as e:  # one book must never stop the analysis
+                        log.error("Classification failed for %s: %s", unique[sha].filename, e)
+                        classifications[sha] = Classification(reason=f"Erreur d'analyse : {e}")
+                    done += 1
+                    progress(total + done * total // max(1, len(unique)), total * 2, unique[sha].filename)
+            except BaseException:
+                for f in futs:
+                    f.cancel()
+                raise
+        overrides = self.db.all_overrides()
+        for sha, ov in overrides.items():
+            if sha in classifications:
+                classifications[sha] = engine.apply_overrides(classifications[sha], ov)
+        dups = detect_duplicates(scan.books, classifications, self.config.duplicates, library_root)
+        for g in dups:
+            log.info(
+                "Duplicate detected (%s, %.0f%%): %s",
+                g.kind,
+                g.confidence * 100,
+                " | ".join(os.path.basename(p) for p in g.paths),
+            )
+        for sha, c in classifications.items():
+            if c.confidence < self.config.confidence.review and unique[sha].is_valid:
+                log.warning("Low confidence classification: %s (%.2f)", unique[sha].filename, c.confidence)
+        result = AnalysisResult(
+            scan=scan, classifications=classifications, duplicates=dups,
+            llm_disabled_reason=engine.llm_disabled_reason, stats=dict(engine.stats),
+        )  # fmt: skip
+        self.last_analysis = result
+        progress(total * 2, total * 2, "Analyse terminée")
+        return result
+
+    # ------------------------------------------------------------------ plan
+    def build_plan(self, analysis: AnalysisResult, destination: str, source: str | None = None) -> Plan:
+        if not destination:
+            raise LibrarianError("Aucun dossier de destination choisi")
+        return self.planner.build(
+            analysis.books, analysis.classifications, analysis.duplicates, source or "", destination
+        )
+
+    def preview(self, source: str, destination: str, progress: ProgressCallback | None = None,
+                cancel: CancelToken | None = None) -> Plan:  # fmt: skip
+        analysis = self.analyze(source, progress, cancel, library_root=destination)
+        return self.build_plan(analysis, destination, source)
+
+    def set_overrides(self, sha256: str, overrides: dict[str, Any] | None) -> Classification | None:
+        """Persist user corrections (they never touch the EPUB itself) and return the new classification."""
+        self.db.set_overrides(sha256, overrides)
+        if self.last_analysis is None:
+            return None
+        base = self.db.get_classification(sha256) or self.last_analysis.classifications.get(sha256)
+        if base is None:
+            return None
+        new = self.engine().apply_overrides(base, overrides) if overrides else base
+        self.last_analysis.classifications[sha256] = new
+        return new
+
+    # ------------------------------------------------------------------ apply
+    def apply_plan(
+        self,
+        plan: Plan,
+        proposals: list[Proposal] | None = None,
+        progress: ProgressCallback | None = None,
+        cancel: CancelToken | None = None,
+    ) -> ApplyResult:
+        progress = safe_progress(progress)
+        todo = [
+            p
+            for p in (proposals if proposals is not None else plan.selected_changes())
+            if p.will_change and p.destination_path
+        ]
+        if not todo:
+            return ApplyResult(batch_id=None)
+        mode = self.config.organization.mode
+        batch_id = self.db.create_batch(
+            "organize", f"{len(todo)} fichier(s)", plan.source, plan.destination, mode
+        )
+        result = ApplyResult(batch_id=batch_id)
+        journal = JsonlJournal(plan.destination, batch_id) if self.config.safety.create_backup_log else None
+        books = {b.path: b for b in (self.last_analysis.books if self.last_analysis else [])}
+        log.info("Applying %d operations (batch %d, mode %s)", len(todo), batch_id, mode)
+        try:
+            for i, p in enumerate(todo, 1):
+                if cancel and cancel.cancelled:
+                    result.skipped += len(todo) - i + 1
+                    log.warning("Organisation interrupted by the user")
+                    break
+                progress(i - 1, len(todo), os.path.basename(p.source_path))
+                self._apply_one(p, batch_id, books.get(p.source_path), journal, result, plan.destination)
+            progress(len(todo), len(todo), "Terminé")
+        finally:
+            if journal:
+                journal.close()
+            status = (
+                "applied"
+                if result.failed == 0 and result.skipped == 0
+                else ("partial" if result.done else "failed")
+            )
+            self.db.set_batch_status(batch_id, status)
+        log.info(
+            "Batch %d: %d done, %d failed, %d skipped", batch_id, result.done, result.failed, result.skipped
+        )
+        return result
+
+    def _apply_one(
+        self, p: Proposal, batch_id: int, book: BookFile | None, journal: JsonlJournal | None,
+        result: ApplyResult, root: str,
+    ) -> None:  # fmt: skip
+        copy_only = self.config.organization.mode == "copy"
+        op = "copy" if copy_only else "move"
+        assert p.destination_path is not None
+        op_id = self.db.add_operation(
+            batch_id, op, p.source_path, p.destination_path, p.sha256, book.size if book else None
+        )
+        if journal:
+            journal.write(
+                op_id=op_id,
+                op=op,
+                status="pending",
+                src=p.source_path,
+                dst=p.destination_path,
+                sha256=p.sha256,
+            )
+        try:
+            outcome = safe_move(
+                p.source_path,
+                p.destination_path,
+                root=root,
+                expected_size=book.size if book else None,
+                expected_mtime_ns=book.mtime_ns if book else None,
+                expected_sha=p.sha256,
+                copy_only=copy_only,
+                on_dir_created=lambda d: self.db.add_created_dir(batch_id, d),
+            )
+        except (FileOperationError, OSError) as e:
+            self.db.update_operation(op_id, "failed", str(e))
+            if journal:
+                journal.write(op_id=op_id, status="failed", error=str(e))
+            result.failed += 1
+            result.errors.append((p.source_path, str(e)))
+            log.error("Move failed, file left untouched: %s (%s)", p.source_path, e)
+            return
+        self.db.update_operation(op_id, "done")
+        if journal:
+            journal.write(op_id=op_id, status="done", mode=outcome.mode)
+        if not copy_only:
+            self.db.mark_file_moved(p.source_path, p.destination_path)
+        else:
+            st = os.stat(p.destination_path)
+            self.db.upsert_file(p.destination_path, p.sha256, st.st_size, st.st_mtime_ns)
+        result.done += 1
+        log.info("Move completed: %s -> %s", os.path.basename(p.source_path), p.destination_path)
+
+    # ------------------------------------------------------------------ undo
+    def undo(self, batch_id: int | None = None, progress: ProgressCallback | None = None) -> UndoResult:
+        progress = safe_progress(progress)
+        batch = self.db.get_batch(batch_id) if batch_id else self.db.last_undoable_batch()
+        if batch is None:
+            raise LibrarianError("Aucune organisation à annuler")
+        if batch["status"] not in ("applied", "partial"):
+            raise LibrarianError(f"Ce lot ne peut pas être annulé (statut : {batch['status']})")
+        bid = int(batch["id"])
+        ops = [o for o in self.db.batch_operations(bid) if o.status == "done"]
+        result = UndoResult(batch_id=bid)
+        undo_batch = self.db.create_batch(
+            "undo", f"Annulation du lot {bid}", batch["destination"], batch["source"]
+        )
+        log.info("Undoing batch %d (%d operations)", bid, len(ops))
+        for i, o in enumerate(reversed(ops), 1):
+            progress(i - 1, len(ops), os.path.basename(o.dst))
+            try:
+                if o.op == "move":
+                    self._undo_move(o.src, o.dst, o.size)
+                    self.db.mark_file_moved(o.dst, o.src)
+                else:  # copy: the copy is moved aside (never deleted), the original was never touched
+                    self._undo_copy(o.src, o.dst, o.sha256, batch["destination"], bid)
+                self.db.update_operation(o.id, "undone")  # type: ignore[arg-type]
+                self.db.add_operation(undo_batch, "restore", o.dst, o.src, o.sha256, o.size)
+                result.restored += 1
+            except (FileOperationError, OSError) as e:
+                result.failed += 1
+                result.errors.append((o.dst, str(e)))
+                log.error("Undo failed for %s: %s", o.dst, e)
+        remove_empty_dirs(self.db.created_dirs(bid))
+        self.db.set_batch_status(bid, "undone" if result.failed == 0 else "partial")
+        self.db.set_batch_status(undo_batch, "applied" if result.failed == 0 else "partial")
+        progress(len(ops), len(ops), "Annulation terminée")
+        log.info("Undo of batch %d: %d restored, %d failed", bid, result.restored, result.failed)
+        return result
+
+    @staticmethod
+    def _undo_move(original: str, current: str, size: int | None) -> None:
+        if not os.path.isfile(current):
+            raise FileOperationError(f"Fichier introuvable à l'emplacement organisé : {current}")
+        if size is not None and os.path.getsize(current) != size:
+            raise FileOperationError(f"Le fichier a été modifié depuis l'organisation : {current}")
+        safe_move(current, original)
+
+    @staticmethod
+    def _undo_copy(original: str, copy: str, sha: str | None, library: str, bid: int) -> None:
+        if not os.path.isfile(copy):
+            return
+        if os.path.isfile(original) and sha and sha256_file(original) == sha:
+            aside = os.path.join(library, INTERNAL_DIR, "undo", f"batch-{bid:05d}", os.path.basename(copy))
+            safe_move(copy, aside)
+        else:
+            raise FileOperationError("L'original a disparu : la copie est conservée")
+
+    # ------------------------------------------------------------------ history / recovery
+    def history(self, limit: int = 50) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.db.list_batches(limit)]
+
+    def recover_interrupted(self) -> int:
+        """After a crash, settle 'pending' operations by looking at the disk (nothing is moved)."""
+        fixed = 0
+        for o in self.db.pending_operations():
+            src_ok, dst_ok = os.path.isfile(o.src), os.path.isfile(o.dst)
+            if dst_ok and not src_ok:
+                self.db.update_operation(o.id, "done", "récupéré après interruption")  # type: ignore[arg-type]
+            elif src_ok and not dst_ok:
+                self.db.update_operation(o.id, "failed", "interrompu avant le déplacement")  # type: ignore[arg-type]
+            elif src_ok and dst_ok:
+                status = "done" if o.op == "copy" else "failed"
+                self.db.update_operation(o.id, status, "interrompu : les deux fichiers existent, vérifiez")  # type: ignore[arg-type]
+            else:
+                self.db.update_operation(o.id, "failed", "fichiers introuvables après interruption")  # type: ignore[arg-type]
+                log.error("Interrupted operation, files not found: %s -> %s", o.src, o.dst)
+            fixed += 1
+        for b in self.db.list_batches(20):
+            if b["status"] == "running":
+                self.db.set_batch_status(b["id"], "partial")
+        if fixed:
+            log.warning("%d interrupted operation(s) recovered from the journal", fixed)
+        return fixed
+
+
+def proposals_summary(plan: Plan) -> dict[str, int]:
+    return plan.stats()
+
+
+__all__ = ["LibraryService", "AnalysisResult", "Plan", "ProposalAction", "norm"]

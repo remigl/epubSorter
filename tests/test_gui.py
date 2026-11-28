@@ -1,0 +1,114 @@
+"""GUI smoke test (offscreen). Skipped when PySide6 is not installed."""
+
+import os
+import time
+
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from conftest import smart_responder  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+
+from epub_librarian.config.settings import AppConfig  # noqa: E402
+from epub_librarian.core.services import LibraryService  # noqa: E402
+from epub_librarian.database.db import Database  # noqa: E402
+from epub_librarian.demo import make_demo_library  # noqa: E402
+from epub_librarian.llm.mock import MockProvider  # noqa: E402
+
+pytestmark = pytest.mark.gui
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+def _wait(window, qapp, timeout=60):
+    t0 = time.monotonic()
+    while window.runner.busy and time.monotonic() - t0 < timeout:
+        qapp.processEvents()
+        time.sleep(0.01)
+    for _ in range(20):
+        qapp.processEvents()
+    assert not window.runner.busy, "task did not finish"
+
+
+def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
+    from epub_librarian.gui.main_window import MainWindow
+    from epub_librarian.gui.settings_dialog import SettingsDialog
+    from epub_librarian.gui.theme import apply_theme
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    monkeypatch.setattr(
+        QMessageBox, "critical", lambda *a, **k: pytest.fail(f"error dialog: {a[2] if len(a) > 2 else a}")
+    )
+
+    src, dst = tmp_path / "Livres", tmp_path / "Bib"
+    make_demo_library(src)
+    cfg = AppConfig()
+    apply_theme(qapp, "dark")
+    service = LibraryService(cfg, Database(tmp_path / "gui.sqlite3"), MockProvider(smart_responder))
+    w = MainWindow(service, config_path=str(tmp_path / "cfg.yaml"))
+    w.show()
+    w.src_edit.setText(str(src))
+    w.dst_edit.setText(str(dst))
+    assert "LOCAL ONLY" in w.privacy_badge.text()
+
+    w.start_analysis()
+    _wait(w, qapp)
+    assert w.plan is not None and w.model.rowCount() == 19
+    assert w.proxy.rowCount() == 19
+    assert "19" in w.summary_label.text()
+
+    # filters and search
+    w._set_filter("duplicates")
+    assert w.proxy.rowCount() == 3
+    w._set_filter("all")
+    w.search.setText("tolkien")
+    assert w.proxy.rowCount() == 2
+    w.search.setText("")
+
+    # review panel: edit a book and validate it
+    row = w.model.row_of(str(src / "polar.epub"))
+    w.table.setCurrentIndex(w.proxy.mapFromSource(w.model.index(row, 3)))
+    assert w.review.proposal.source_path.endswith("polar.epub")
+    w.review.genre_combo.setCurrentIndex(w.review.genre_combo.findData("thriller"))
+    w.review.submit()
+    p = w.model.proposal(w.model.row_of(str(src / "polar.epub")))
+    assert "Thriller" in p.folder_parts and p.selected
+
+    # keyboard-like actions
+    w.validate_current()
+    w.ignore_current()
+    w.toggle_current()
+
+    # duplicates resolution
+    w.dup_view.tree.setCurrentItem(w.dup_view.tree.topLevelItem(0))
+    w.dup_view._resolve("keep_best")
+
+    # settings dialog builds and returns a valid config
+    dlg = SettingsDialog(w.config, w)
+    new = dlg.result_config()
+    assert new.confidence.automatic == cfg.confidence.automatic
+
+    # apply then undo
+    n = w.model.selected_count()
+    assert n > 0
+    w.apply()
+    _wait(w, qapp)  # apply
+    _wait(w, qapp)  # automatic re-analysis
+    assert dst.exists() and any(dst.rglob("*.epub"))
+    w._refresh_history()
+    assert w.history_view.table.rowCount() >= 1
+    w.undo(None)
+    _wait(w, qapp)
+    _wait(w, qapp)
+    assert not [f for f in dst.rglob("*.epub") if ".epub-librarian" not in str(f)]
+
+    w._toggle_theme()
+    w.close()

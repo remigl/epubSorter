@@ -1,0 +1,210 @@
+"""End to end: scan -> analyze (mock local LLM) -> preview -> organise -> undo, on synthetic EPUBs."""
+
+import json
+import os
+import shutil
+
+import pytest
+from conftest import smart_responder
+
+from epub_librarian.cli import main as cli_main
+from epub_librarian.config.settings import AppConfig, load_config, save_config
+from epub_librarian.core.models import ProposalAction
+from epub_librarian.core.services import LibraryService
+from epub_librarian.database.db import Database
+from epub_librarian.demo import make_demo_library
+from epub_librarian.filesystem.hashing import sha256_file
+from epub_librarian.filesystem.journal import read_journal
+from epub_librarian.llm.mock import MockProvider, UnavailableProvider
+
+
+def _snapshot(root):
+    out = {}
+    for d, _, files in os.walk(root):
+        for f in files:
+            p = os.path.join(d, f)
+            if ".epub-librarian" not in p:
+                out[os.path.relpath(p, root)] = sha256_file(p)
+    return out
+
+
+@pytest.fixture
+def library(tmp_path):
+    src = tmp_path / "Livres"
+    make_demo_library(src)
+    return src, tmp_path / "Bibliotheque"
+
+
+@pytest.fixture
+def service(tmp_path):
+    db = Database(tmp_path / "app.sqlite3")
+    return LibraryService(AppConfig(), db, MockProvider(smart_responder))
+
+
+def test_full_cycle_never_loses_a_book(library, service):
+    src, dst = library
+    before = _snapshot(src)
+    plan = service.preview(str(src), str(dst))
+    stats = plan.stats()
+    assert stats["total"] == 19 and stats["errors"] == 1
+    assert stats["high"] >= 12
+
+    by_name = {os.path.basename(p.source_path): p for p in plan.proposals}
+    p = by_name["Tolkien - LOTR.epub"]
+    assert p.destination_path.endswith(
+        os.path.join(
+            "Fiction",
+            "Fantasy",
+            "Tolkien, J.R.R",
+            "Tolkien, J.R.R. - Le Seigneur des Anneaux - 01 - La Communauté de l'Anneau.epub",
+        )
+    )
+    assert by_name["9782070360536.epub"].folder_parts == ["Fiction", "Science-Fiction", "Asimov, Isaac"]
+    assert by_name["Fondation (copie).epub"].action == ProposalAction.DUPLICATE
+    assert by_name["corrompu.epub"].action == ProposalAction.SKIP
+    assert by_name["sans_titre.epub"].action == ProposalAction.UNSORTED
+
+    # nothing touched by the preview
+    assert _snapshot(src) == before and not dst.exists()
+
+    for q in plan.proposals:
+        if q.will_change:
+            q.selected = True
+    res = service.apply_plan(plan)
+    assert res.failed == 0 and res.done == len(plan.selected_changes())
+
+    after = {**_snapshot(src), **{f"LIB/{k}": v for k, v in _snapshot(dst).items()}}
+    assert sorted(before.values()) == sorted(after.values())  # same set of books, byte for byte
+    assert (dst / "Doublons").exists() and (dst / "A Trier").exists()
+    journal = dst / ".epub-librarian" / "journal" / f"batch-{res.batch_id:05d}.jsonl"
+    assert sum(1 for r in read_journal(str(journal)) if r.get("status") == "done") == res.done
+
+    undo = service.undo()
+    assert undo.failed == 0 and undo.restored == res.done
+    assert _snapshot(src) == before
+    assert not [f for f in _snapshot(dst)]  # library folders emptied and removed
+    assert service.history()[0]["kind"] == "undo"
+
+
+def test_second_run_uses_cache(library, tmp_path):
+    src, dst = library
+    llm = MockProvider(smart_responder)
+    db = Database(tmp_path / "cache.sqlite3")
+    LibraryService(AppConfig(), db, llm).analyze(str(src))
+    n = len(llm.calls)
+    assert n > 0
+    res = LibraryService(AppConfig(), db, llm).analyze(str(src))
+    assert len(llm.calls) == n and res.scan.reused == len(res.scan.books)
+
+
+def test_llm_down_everything_still_works(library, tmp_path):
+    src, dst = library
+    svc = LibraryService(AppConfig(), Database(tmp_path / "x.sqlite3"), UnavailableProvider())
+    res = svc.analyze(str(src))
+    assert res.llm_disabled_reason
+    plan = svc.build_plan(res, str(dst), str(src))
+    assert plan.stats()["total"] == 19
+
+
+def test_overrides_persist(library, service, tmp_path):
+    src, dst = library
+    res = service.analyze(str(src))
+    book = next(b for b in res.books if b.filename == "polar.epub")
+    service.set_overrides(book.sha256, {"genre": "thriller"})
+    plan = service.build_plan(service.last_analysis, str(dst), str(src))
+    p = next(p for p in plan.proposals if p.source_path == book.path)
+    assert "Thriller" in p.folder_parts
+    res2 = LibraryService(AppConfig(), service.db, MockProvider(smart_responder)).analyze(str(src))
+    assert res2.classifications[book.sha256].genre == "thriller"
+
+
+def test_interrupted_batch_is_recovered(library, tmp_path):
+    src, dst = library
+    db = Database(tmp_path / "r.sqlite3")
+    bid = db.create_batch("organize", "test", str(src), str(dst), "move")
+    f = next(iter(src.glob("*.epub")))
+    target = dst / "x.epub"
+    target.parent.mkdir(parents=True)
+    op = db.add_operation(bid, "move", str(f), str(target), sha256_file(f), f.stat().st_size)
+    shutil.move(str(f), str(target))  # crash right after the move, before the journal update
+    svc = LibraryService(AppConfig(), db, None)  # recovery at start-up
+    assert db.batch_operations(bid)[0].status == "done"
+    assert db.get_batch(bid)["status"] == "partial"
+    svc.undo(bid)
+    assert f.exists() and not target.exists()
+    assert op
+
+
+def test_undo_refuses_modified_file(library, service):
+    src, dst = library
+    plan = service.preview(str(src), str(dst))
+    res = service.apply_plan(plan)
+    moved = next(o for o in service.db.batch_operations(res.batch_id) if o.status == "done")
+    with open(moved.dst, "ab") as fh:
+        fh.write(b"modified by the user")
+    undo = service.undo()
+    assert undo.failed == 1 and os.path.exists(moved.dst)
+
+
+def test_copy_mode_and_undo(library, tmp_path):
+    src, dst = library
+    cfg = AppConfig()
+    cfg.organization.mode = "copy"
+    svc = LibraryService(cfg, Database(tmp_path / "c.sqlite3"), MockProvider(smart_responder))
+    before = _snapshot(src)
+    res = svc.apply_plan(svc.preview(str(src), str(dst)))
+    assert res.done > 0 and _snapshot(src) == before
+    svc.undo()
+    assert _snapshot(src) == before
+    assert not _snapshot(dst)  # copies moved aside into .epub-librarian/undo, never deleted
+    assert any((dst / ".epub-librarian" / "undo").rglob("*.epub"))
+
+
+# ---------------------------------------------------------------- CLI (same engine)
+def test_cli_end_to_end(library, tmp_path, capsys, monkeypatch):
+    src, dst = library
+    cfgp = tmp_path / "cfg.yaml"
+    cfg = AppConfig()
+    cfg.llm.provider = "none"
+    save_config(cfg, cfgp)
+    base = ["--config", str(cfgp), "--db", str(tmp_path / "cli.sqlite3"), "-q"]
+    assert cli_main([*base, "scan", str(src)]) == 0
+    assert "groupe(s) de doublons exacts" in capsys.readouterr().out
+    assert cli_main([*base, "analyze", str(src), "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert len(rows) == 19
+    assert (
+        cli_main(
+            [*base, "preview", str(src), "-d", str(dst), "--format", "json", "-o", str(tmp_path / "p.json")]
+        )
+        == 0
+    )
+    assert json.loads((tmp_path / "p.json").read_text())["stats"]["total"] == 19
+    assert not dst.exists()
+    # organise without --yes in a non interactive shell is refused
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    assert cli_main([*base, "organize", str(src), "-d", str(dst), "--include-review"]) == 1
+    assert not dst.exists()
+    assert cli_main([*base, "organize", str(src), "-d", str(dst), "--include-review", "--yes"]) == 0
+    assert dst.exists()
+    capsys.readouterr()
+    assert cli_main([*base, "history"]) == 0
+    assert "organize" in capsys.readouterr().out
+    assert cli_main([*base, "undo", "--yes"]) == 0
+    assert not _snapshot(dst)
+
+
+def test_cli_config(tmp_path, capsys):
+    p = tmp_path / "c.yaml"
+    assert cli_main(["--config", str(p), "config", "init"]) == 0
+    assert cli_main(["--config", str(p), "config", "set", "confidence.automatic", "0.85"]) == 0
+    assert load_config(p).confidence.automatic == 0.85
+    assert cli_main(["--config", str(p), "config", "set", "nope.key", "1"]) == 1
+    assert cli_main(["--config", str(p), "config", "set", "safety.never_delete", "false"]) == 0
+    assert load_config(p).safety.never_delete is True  # cannot be disabled
+
+
+def test_broken_config_falls_back_to_defaults(tmp_path):
+    p = tmp_path / "bad.yaml"
+    p.write_text("library: [unclosed")
+    assert load_config(p).confidence.automatic == 0.9

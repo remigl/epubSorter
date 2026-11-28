@@ -1,0 +1,241 @@
+"""User configuration (YAML). Every rule is editable from the GUI and from this file."""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from epub_librarian.core.logging_setup import get_logger
+from epub_librarian.core.paths import default_config_path
+
+log = get_logger("config")
+
+
+@dataclass
+class LibrarySettings:
+    source_directory: str = ""
+    destination_directory: str = ""
+
+
+@dataclass
+class OrganizationSettings:
+    max_depth: int = 3
+    group_by_type: bool = True
+    group_by_genre: bool = True
+    group_by_author: bool = True
+    group_by_series: bool = True
+    # Adaptive taxonomy: a genre folder that would hold fewer books than this is merged into
+    # the type's "misc" folder, to avoid nearly empty folders. 1 = disabled (default: the
+    # controlled taxonomy already bounds the number of folders, and folders stay stable).
+    min_books_per_genre: int = 1
+    mode: str = "move"  # "move" | "copy"
+    unsorted_folder: str = "A Trier"
+    duplicates_folder: str = "Doublons"
+    unknown_author: str = "Auteur inconnu"
+
+
+@dataclass
+class NamingSettings:
+    template: str = "{author} - {title}"
+    series_template: str = "{author} - {series} - {series_number} - {title}"
+    # used when the file already sits in a series folder (needs max_depth large enough)
+    series_folder_template: str = "{series_number} - {title}"
+    number_padding: int = 2
+    max_authors: int = 2
+    authors_separator: str = " & "
+    max_filename_length: int = 150
+    max_path_length: int = 240  # Windows MAX_PATH safety margin; 0 = unlimited
+
+
+@dataclass
+class ConfidenceSettings:
+    automatic: float = 0.90
+    review: float = 0.70
+    series: float = 0.70  # below: the series is not used for folders / names
+    series_number: float = 0.80  # below: the volume number is not used in names
+    preselect_high: bool = True
+    preselect_review: bool = False
+    preselect_low: bool = False
+
+
+@dataclass
+class AnalysisSettings:
+    level2_enabled: bool = True
+    level3_enabled: bool = True
+    sample_chars: int = 6000
+    level3_chunk_chars: int = 4000
+    level3_max_chunks: int = 6
+    skip_llm_when_metadata_sufficient: bool = True
+    llm_trust: float = 0.95  # LLMs tend to be over-confident: their self-reported scores are scaled
+    workers: int = 0  # extraction / hashing threads, 0 = automatic
+
+
+@dataclass
+class LLMSettings:
+    provider: str = "ollama"  # "ollama" | "llamacpp" | "lmstudio" | "none"
+    base_url: str = ""  # empty = provider default (always localhost)
+    model: str = ""
+    temperature: float = 0.1
+    context: int = 0  # 0 = automatic
+    timeout: float = 180.0
+    concurrency: int = 1
+    max_retries: int = 1
+    allow_lan: bool = False  # allow a server on the local network (192.168.x.x...). Internet: never.
+
+
+@dataclass
+class DuplicateSettings:
+    detect_probable: bool = True
+    title_similarity: float = 0.92
+    use_original_title: bool = True
+
+
+@dataclass
+class SafetySettings:
+    never_delete: bool = True  # enforced: cannot be disabled
+    require_confirmation: bool = True
+    create_backup_log: bool = True
+    verify_hash_after_move: bool = True
+
+
+@dataclass
+class UISettings:
+    theme: str = "dark"  # "dark" | "light"
+
+
+@dataclass
+class DatabaseSettings:
+    path: str = ""  # empty = per-user application directory
+
+
+@dataclass
+class SearchSettings:
+    enabled: bool = False
+    embedding_model: str = "nomic-embed-text"
+
+
+@dataclass
+class AppConfig:
+    library: LibrarySettings = field(default_factory=LibrarySettings)
+    organization: OrganizationSettings = field(default_factory=OrganizationSettings)
+    naming: NamingSettings = field(default_factory=NamingSettings)
+    confidence: ConfidenceSettings = field(default_factory=ConfidenceSettings)
+    analysis: AnalysisSettings = field(default_factory=AnalysisSettings)
+    llm: LLMSettings = field(default_factory=LLMSettings)
+    duplicates: DuplicateSettings = field(default_factory=DuplicateSettings)
+    safety: SafetySettings = field(default_factory=SafetySettings)
+    ui: UISettings = field(default_factory=UISettings)
+    database: DatabaseSettings = field(default_factory=DatabaseSettings)
+    search: SearchSettings = field(default_factory=SearchSettings)
+    taxonomy: dict[str, Any] = field(default_factory=dict)  # overrides of the default taxonomy
+
+    # ------------------------------------------------------------------ helpers
+    def to_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "AppConfig":
+        cfg = cls()
+        _merge_into(cfg, data or {})
+        cfg.validate()
+        return cfg
+
+    def copy(self) -> "AppConfig":
+        return AppConfig.from_dict(self.to_dict())
+
+    def validate(self) -> None:
+        c = self.confidence
+        c.automatic = _clamp(c.automatic, 0.0, 1.0)
+        c.review = _clamp(c.review, 0.0, 1.0)
+        if c.review > c.automatic:
+            c.review = c.automatic
+        c.series_number = _clamp(c.series_number, 0.0, 1.0)
+        c.series = _clamp(c.series, 0.0, 1.0)
+        o = self.organization
+        o.max_depth = max(1, min(int(o.max_depth), 6))
+        o.min_books_per_genre = max(1, int(o.min_books_per_genre))
+        if o.mode not in ("move", "copy"):
+            o.mode = "move"
+        n = self.naming
+        n.number_padding = max(1, min(int(n.number_padding), 4))
+        n.max_filename_length = max(40, min(int(n.max_filename_length), 240))
+        n.max_path_length = max(0, int(n.max_path_length))
+        n.max_authors = max(1, int(n.max_authors))
+        self.llm.temperature = _clamp(self.llm.temperature, 0.0, 2.0)
+        self.llm.concurrency = max(1, min(int(self.llm.concurrency), 16))
+        self.llm.max_retries = max(0, min(int(self.llm.max_retries), 5))
+        self.analysis.llm_trust = _clamp(self.analysis.llm_trust, 0.1, 1.0)
+        # Non negotiable safety rule.
+        self.safety.never_delete = True
+
+
+def _clamp(v: Any, lo: float, hi: float) -> float:
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return lo
+    return max(lo, min(hi, v))
+
+
+def _merge_into(obj: Any, data: dict[str, Any]) -> None:
+    for key, value in data.items():
+        if not hasattr(obj, key):
+            log.warning("Unknown configuration key ignored: %s", key)
+            continue
+        current = getattr(obj, key)
+        if dataclasses.is_dataclass(current) and isinstance(value, dict):
+            _merge_into(current, value)
+        elif isinstance(current, bool):
+            setattr(obj, key, bool(value))
+        elif isinstance(current, int) and not isinstance(current, bool):
+            try:
+                setattr(obj, key, int(value))
+            except (TypeError, ValueError):
+                log.warning("Invalid integer for %s: %r", key, value)
+        elif isinstance(current, float):
+            try:
+                setattr(obj, key, float(value))
+            except (TypeError, ValueError):
+                log.warning("Invalid number for %s: %r", key, value)
+        elif isinstance(current, str):
+            setattr(obj, key, "" if value is None else str(value))
+        else:
+            setattr(obj, key, value)
+
+
+def load_config(path: str | os.PathLike | None = None) -> AppConfig:
+    p = Path(path) if path else default_config_path()
+    if not p.exists():
+        return AppConfig()
+    try:
+        with open(p, encoding="utf-8") as fh:
+            data = yaml.safe_load(fh) or {}
+        if not isinstance(data, dict):
+            raise ValueError("root must be a mapping")
+        return AppConfig.from_dict(data)
+    except Exception as exc:  # a broken config must never prevent the app from starting
+        log.error("Invalid configuration %s (%s): defaults are used", p, exc)
+        return AppConfig()
+
+
+def save_config(cfg: AppConfig, path: str | os.PathLike | None = None) -> Path:
+    p = Path(path) if path else default_config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    cfg.validate()
+    text = yaml.safe_dump(cfg.to_dict(), allow_unicode=True, sort_keys=False)
+    # atomic write: never leave a half written config
+    fd, tmp = tempfile.mkstemp(prefix=".config-", suffix=".yaml", dir=str(p.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, p)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return p

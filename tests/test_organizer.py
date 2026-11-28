@@ -1,0 +1,229 @@
+import os
+
+import pytest
+
+from epub_librarian.classifier.taxonomy import Taxonomy
+from epub_librarian.config.settings import AppConfig, NamingSettings
+from epub_librarian.core.models import (
+    BookFile,
+    Classification,
+    ConfidenceLevel,
+    DuplicateGroup,
+    EpubMetadata,
+    ProposalAction,
+)
+from epub_librarian.organizer.naming import build_filename, render
+from epub_librarian.organizer.planner import Planner
+from epub_librarian.organizer.sanitize import RESERVED, sanitize_component, sanitize_filename
+
+
+# ---------------------------------------------------------------- sanitize
+@pytest.mark.parametrize("ch", list('<>:"/\\|?*'))
+def test_forbidden_windows_chars(ch):
+    out = sanitize_component(f"a{ch}b")
+    assert not any(c in out for c in '<>:"/\\|?*')
+
+
+@pytest.mark.parametrize("name", sorted(RESERVED))
+def test_reserved_names(name):
+    assert sanitize_component(name).upper() != name
+    assert sanitize_component(name.lower() + ".txt").startswith("_")
+
+
+def test_trailing_dots_spaces_control_chars():
+    assert sanitize_component("Tolkien, J.R.R.") == "Tolkien, J.R.R"
+    assert sanitize_component("  ...hidden. . ") == "hidden"
+    assert sanitize_component("a\x00b\x1fc") == "abc"
+    assert sanitize_component("") == "_"
+
+
+def test_long_names():
+    s = sanitize_component("mot " * 100, max_len=60)
+    assert len(s) <= 60 and not s.endswith(" ")
+    f = sanitize_filename("é" * 300, ".epub", 150)
+    assert f.endswith(".epub") and len(f) <= 150 and len(f.encode()) <= 255
+
+
+# ---------------------------------------------------------------- naming
+def test_render_drops_empty_tokens():
+    assert render("{author} - {series} - {series_number} - {title}", {"author": "A", "title": "T"}) == "A - T"
+
+
+def test_default_names():
+    n = NamingSettings()
+    c = Classification(
+        title="La Communauté de l'Anneau",
+        authors=["Tolkien, J.R.R."],
+        series="Le Seigneur des Anneaux",
+        series_number=1,
+    )
+    assert (
+        build_filename(c, n, "?")
+        == "Tolkien, J.R.R. - Le Seigneur des Anneaux - 01 - La Communauté de l'Anneau.epub"
+    )
+    assert build_filename(c, n, "?", in_series_folder=True) == "01 - La Communauté de l'Anneau.epub"
+    assert (
+        build_filename(Classification(title="Dune", authors=["Herbert, Frank"]), n, "?")
+        == "Herbert, Frank - Dune.epub"
+    )
+    many = Classification(title="Good Omens", authors=["Pratchett, Terry", "Gaiman, Neil", "X, Y"])
+    assert build_filename(many, n, "?") == "Pratchett, Terry et al. - Good Omens.epub"
+
+
+def test_custom_template():
+    n = NamingSettings(template="{title} ({author})")
+    assert (
+        build_filename(Classification(title="Dune", authors=["Herbert, Frank"]), n, "?")
+        == "Dune (Herbert, Frank).epub"
+    )
+
+
+def test_naming_is_deterministic():
+    n = NamingSettings()
+    c = Classification(title="Fondation", authors=["Asimov, Isaac"], series="Fondation", series_number=1)
+    assert len({build_filename(c, n, "?") for _ in range(20)}) == 1
+
+
+# ---------------------------------------------------------------- planner
+def _book(tmp_path, name, sha):
+    p = tmp_path / "src" / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(sha.encode())
+    return BookFile(str(p), sha, p.stat().st_size, p.stat().st_mtime_ns, EpubMetadata(title="x"))
+
+
+def _cls(conf=0.95, **kw):
+    base = dict(title="Dune", authors=["Herbert, Frank"], book_type="fiction", genre="scifi",
+                confidences={"series": 0.95, "series_number": 0.95})  # fmt: skip
+    base.update(kw)
+    return Classification(confidence=conf, **base)
+
+
+def _plan(tmp_path, books, cls, dups=None, cfg=None):
+    cfg = cfg or AppConfig()
+    return Planner(cfg, Taxonomy()).build(
+        books, cls, dups or [], str(tmp_path / "src"), str(tmp_path / "lib")
+    )
+
+
+def test_plan_levels_and_folders(tmp_path):
+    books = [
+        _book(tmp_path, "a.epub", "h1"),
+        _book(tmp_path, "b.epub", "h2"),
+        _book(tmp_path, "c.epub", "h3"),
+    ]
+    cls = {"h1": _cls(0.95), "h2": _cls(0.8, title="Le Messie de Dune"), "h3": _cls(0.4, title="??")}
+    plan = _plan(tmp_path, books, cls)
+    a, b, c = plan.proposals
+    assert a.level == ConfidenceLevel.HIGH and a.selected
+    assert a.folder_parts == ["Fiction", "Science-Fiction", "Herbert, Frank"]
+    assert b.level == ConfidenceLevel.REVIEW and not b.selected
+    assert c.level == ConfidenceLevel.LOW and c.action == ProposalAction.UNSORTED and not c.selected
+    assert c.destination_path.endswith(os.path.join("A Trier", "c.epub"))
+    assert plan.stats()["high"] == 1 and plan.stats()["selected"] == 1
+
+
+def test_max_depth_and_series_folder(tmp_path):
+    cfg = AppConfig()
+    cfg.organization.max_depth = 4
+    books = [_book(tmp_path, "a.epub", "h1")]
+    plan = _plan(tmp_path, books, {"h1": _cls(series="Dune", series_number=1)}, cfg=cfg)
+    p = plan.proposals[0]
+    assert p.folder_parts == ["Fiction", "Science-Fiction", "Herbert, Frank", "Dune"]
+    assert p.filename == "01 - Dune.epub"
+    cfg.organization.max_depth = 2
+    p = _plan(tmp_path, books, {"h1": _cls(series="Dune", series_number=1)}, cfg=cfg).proposals[0]
+    assert p.folder_parts == ["Fiction", "Science-Fiction"]
+
+
+def test_uncertain_series_number_not_used(tmp_path):
+    books = [_book(tmp_path, "a.epub", "h1")]
+    c = _cls(series="Dune", series_number=1, confidences={"series": 0.95, "series_number": 0.5})
+    p = _plan(tmp_path, books, {"h1": c}).proposals[0]
+    assert p.filename == "Herbert, Frank - Dune.epub"  # "Dune - Dune" collapsed, no number
+    assert any("incertain" in n for n in p.notes)
+
+
+def test_collisions_get_suffix_and_existing_files_are_never_targets(tmp_path):
+    books = [_book(tmp_path, "a.epub", "h1"), _book(tmp_path, "b.epub", "h2")]
+    existing = (
+        tmp_path / "lib" / "Fiction" / "Science-Fiction" / "Herbert, Frank" / "Herbert, Frank - Dune.epub"
+    )
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(b"another book")
+    plan = _plan(tmp_path, books, {"h1": _cls(), "h2": _cls()})
+    dests = [p.destination_path for p in plan.proposals]
+    assert len(set(dests)) == 2 and str(existing) not in dests
+    assert dests[0].endswith("Herbert, Frank - Dune (2).epub")
+
+
+def test_identical_file_already_in_library(tmp_path):
+    books = [_book(tmp_path, "a.epub", "h1")]
+    existing = (
+        tmp_path / "lib" / "Fiction" / "Science-Fiction" / "Herbert, Frank" / "Herbert, Frank - Dune.epub"
+    )
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(open(books[0].path, "rb").read())
+    import hashlib
+
+    books[0].sha256 = hashlib.sha256(existing.read_bytes()).hexdigest()
+    p = _plan(tmp_path, books, {books[0].sha256: _cls()}).proposals[0]
+    assert p.action == ProposalAction.DUPLICATE and "Doublons" in p.destination_path and not p.selected
+
+
+def test_already_in_place(tmp_path):
+    lib = tmp_path / "lib" / "Fiction" / "Science-Fiction" / "Herbert, Frank"
+    lib.mkdir(parents=True)
+    f = lib / "Herbert, Frank - Dune.epub"
+    f.write_bytes(b"x")
+    b = BookFile(str(f), "h1", 1, f.stat().st_mtime_ns, EpubMetadata())
+    p = (
+        Planner(AppConfig(), Taxonomy())
+        .build([b], {"h1": _cls()}, [], str(tmp_path / "lib"), str(tmp_path / "lib"))
+        .proposals[0]
+    )
+    assert p.action == ProposalAction.NONE and not p.selected
+
+
+def test_duplicate_resolutions(tmp_path):
+    books = [_book(tmp_path, "a.epub", "h1"), _book(tmp_path, "b.epub", "h1")]
+    g = DuplicateGroup(1, "exact", 1.0, [books[0].path, books[1].path], books[0].path)
+    a, b = _plan(tmp_path, books, {"h1": _cls()}, [g]).proposals
+    assert a.action == ProposalAction.MOVE and b.action == ProposalAction.DUPLICATE and not b.selected
+    g.resolution = "keep_best"
+    a, b = _plan(tmp_path, books, {"h1": _cls()}, [g]).proposals
+    assert b.action == ProposalAction.DUPLICATE and b.selected  # explicit user choice
+    g.resolution = "keep_all"
+    a, b = _plan(tmp_path, books, {"h1": _cls()}, [g]).proposals
+    assert a.action == b.action == ProposalAction.MOVE and a.destination_path != b.destination_path
+    g.resolution = "ignore"
+    assert all(p.action == ProposalAction.SKIP for p in _plan(tmp_path, books, {"h1": _cls()}, [g]).proposals)
+
+
+def test_adaptive_genre_folders(tmp_path):
+    cfg = AppConfig()
+    cfg.organization.min_books_per_genre = 2
+    books = [_book(tmp_path, f"{i}.epub", f"h{i}") for i in range(3)]
+    cls = {
+        "h0": _cls(),
+        "h1": _cls(title="Dune 2"),
+        "h2": _cls(title="Le Hobbit", authors=["Tolkien, J.R.R."], genre="fantasy"),
+    }
+    parts = [p.folder_parts for p in _plan(tmp_path, books, cls, cfg=cfg).proposals]
+    assert parts[0][1] == "Science-Fiction"
+    assert parts[2][1] == "Autres genres"  # a single fantasy book does not create a folder
+
+
+def test_path_length_limit(tmp_path):
+    cfg = AppConfig()
+    cfg.naming.max_path_length = len(str(tmp_path / "lib")) + 80
+    books = [_book(tmp_path, "a.epub", "h1")]
+    p = _plan(tmp_path, books, {"h1": _cls(title="Un titre extrêmement long " * 10)}, cfg=cfg).proposals[0]
+    assert len(p.destination_path) <= cfg.naming.max_path_length + 40  # filename shortened (min 40 chars)
+    assert p.destination_path.endswith(".epub")
+
+
+def test_error_books_are_skipped(tmp_path):
+    b = BookFile(str(tmp_path / "bad.epub"), "hx", 1, 0, None, "corrompu")
+    p = _plan(tmp_path, [b], {}).proposals[0]
+    assert p.action == ProposalAction.SKIP and p.error and not p.selected
