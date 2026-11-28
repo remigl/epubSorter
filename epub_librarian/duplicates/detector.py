@@ -4,6 +4,7 @@
 * isbn      : same valid ISBN
 * title     : same normalised title + same author (or very similar title, same author)
 * semantic  : a translation / other edition (original title given by the LLM matches)
+* format    : the same book as EPUB and as PDF (kept both by default)
 """
 
 from __future__ import annotations
@@ -44,7 +45,10 @@ def quality_score(book: BookFile, library_root: str | None = None) -> float:
     m = book.metadata
     assert m is not None
     s = 0.0
-    s += 2.0 if (m.epub_version or "").startswith("3") else 0.0
+    if m.format == "pdf":
+        s += 1.0 if m.has_text else -1.0  # a text PDF beats a scan
+    else:
+        s += 2.0 if (m.epub_version or "").startswith("3") else 0.0
     s += 2.0 if m.has_cover else 0.0
     s += 1.0 if m.isbn else 0.0
     s += 1.0 if m.description else 0.0
@@ -90,6 +94,8 @@ def detect_duplicates(
     def link(a: str, b: str, conf: float, kind: str) -> None:
         if a == b:
             return
+        if by_sha[a][0].format != by_sha[b][0].format and kind in ("title", "isbn"):
+            kind = "format"  # the same book in EPUB and in PDF: usually both are wanted
         k = (min(a, b), max(a, b))
         if k not in edge_conf or edge_conf[k][0] < conf:
             edge_conf[k] = (conf, kind)
@@ -158,11 +164,12 @@ def detect_duplicates(
             edges = [v for k, v in edge_conf.items() if k[0] in members and k[1] in members]
             conf = min(c for c, _ in edges) if edges else 0.8
             kinds = {k for _, k in edges}
-            kind = "isbn" if "isbn" in kinds else ("semantic" if "semantic" in kinds else "title")
+            kind = next((k for k in ("isbn", "title", "semantic", "format") if k in kinds), "title")
             reason = {
                 "isbn": "Même ISBN",
                 "semantic": "Même œuvre : autre édition ou traduction probable (titre original ou titre proche)",
                 "title": "Même titre et même auteur",
+                "format": "Même livre dans un autre format (EPUB et PDF)",
             }[kind]
             if any(len(by_sha[s]) > 1 for s in members):
                 reason += " — dont des copies identiques"

@@ -16,7 +16,8 @@ PROMPT_VERSION = 1
 
 def system_prompt(taxonomy: Taxonomy) -> str:
     return f"""You are an expert librarian who identifies and classifies ebooks.
-You receive data extracted from ONE EPUB file (metadata, file name, sometimes excerpts).
+You receive data extracted from ONE ebook file, EPUB or PDF (metadata, file name, sometimes excerpts).
+PDF metadata are often wrong (e.g. "Microsoft Word - doc1", author "Administrator"): trust the text more.
 Answer with ONE JSON object and nothing else.
 
 Rules:
@@ -41,7 +42,7 @@ Allowed types and genres:
 def _metadata_block(book: BookFile) -> dict[str, Any]:
     m = book.metadata
     parent = os.path.basename(os.path.dirname(book.path))
-    block: dict[str, Any] = {"file_name": book.filename, "parent_folder": parent}
+    block: dict[str, Any] = {"file_name": book.filename, "parent_folder": parent, "format": book.format}
     if m is None:
         return block
     block.update(
@@ -59,6 +60,8 @@ def _metadata_block(book: BookFile) -> dict[str, Any]:
             "series_index": m.series_index,
             "description": (m.description or "")[:1500] or None,
             "chapter_count": m.chapter_count,
+            "page_count": m.page_count or None,
+            "scanned_pdf_without_text": True if m.has_text is False else None,
         }
     )
     return {k: v for k, v in block.items() if v not in (None, [], "")}
@@ -68,7 +71,7 @@ def build_prompt(
     book: BookFile, level: int, samples: Samples | None = None, notes: list[str] | None = None
 ) -> str:
     meta = json.dumps(_metadata_block(book), ensure_ascii=False, indent=1)
-    parts = [f"Analysis level {level}.", "EPUB data:", meta]
+    parts = [f"Analysis level {level}.", "Book file data:", meta]
     if samples is not None:
         if samples.toc:
             parts += ["Table of contents (first entries):", "\n".join(f"- {t}" for t in samples.toc[:40])]

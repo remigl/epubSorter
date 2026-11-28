@@ -23,8 +23,9 @@ class ConfidenceLevel(str, Enum):
 
 @dataclass
 class EpubMetadata:
-    """Everything that can be read from an EPUB without an LLM."""
+    """Everything that can be read from a book file (EPUB or PDF) without an LLM."""
 
+    format: str = "epub"  # "epub" | "pdf"
     title: str | None = None
     subtitle: str | None = None
     authors: list[str] = field(default_factory=list)
@@ -44,6 +45,8 @@ class EpubMetadata:
     toc: list[str] = field(default_factory=list)
     chapter_count: int = 0
     spine_count: int = 0
+    page_count: int = 0  # PDF only
+    has_text: bool | None = None  # PDF only: False for scanned documents
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -76,6 +79,16 @@ class BookFile:
         import os
 
         return os.path.basename(self.path)
+
+    @property
+    def extension(self) -> str:
+        import os
+
+        return os.path.splitext(self.path)[1].lower()
+
+    @property
+    def format(self) -> str:
+        return self.extension.lstrip(".")
 
     @property
     def is_valid(self) -> bool:

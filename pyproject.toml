@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "epub-librarian"
-version = "0.1.0"
-description = "Gestionnaire local et réversible de bibliothèque EPUB, assisté par un LLM local"
+version = "0.2.0"
+description = "Gestionnaire local et réversible de bibliothèque EPUB et PDF, assisté par un LLM local"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Rémi Gladieu" }]
@@ -14,6 +14,7 @@ dependencies = [
     "lxml>=4.9",
     "PyYAML>=6.0",
     "jsonschema>=4.18",
+    "pypdf>=4.0",
 ]
 
 [project.optional-dependencies]

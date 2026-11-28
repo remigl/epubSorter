@@ -32,6 +32,7 @@ from epub_librarian.duplicates.detector import detect_duplicates
 from epub_librarian.filesystem.hashing import sha256_file
 from epub_librarian.filesystem.journal import JsonlJournal
 from epub_librarian.filesystem.safe_ops import norm, remove_empty_dirs, safe_move
+from epub_librarian.formats import extensions_for
 from epub_librarian.llm.base import LocalLLMProvider
 from epub_librarian.llm.factory import create_provider
 from epub_librarian.organizer.planner import Plan, Planner
@@ -82,7 +83,10 @@ class LibraryService:
     ) -> ScanResult:
         if not os.path.isdir(source):
             raise LibrarianError(f"Dossier introuvable : {source}")
-        return scan_directory(source, self.db, self.config.analysis.workers, progress, cancel)
+        return scan_directory(
+            source, self.db, self.config.analysis.workers, progress, cancel,
+            extensions=extensions_for(self.config.library.formats),
+        )  # fmt: skip
 
     def analyze(
         self,

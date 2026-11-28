@@ -34,7 +34,7 @@ def clean_title(raw: str | None) -> str | None:
     if not raw:
         return None
     s = nfc(str(raw)).strip()
-    s = re.sub(r"\.epub$", "", s, flags=re.I)
+    s = re.sub(r"\.(?:epub|pdf)$", "", s, flags=re.I)
     if "_" in s and " " not in s:
         s = s.replace("_", " ")
     prev = None

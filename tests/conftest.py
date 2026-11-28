@@ -128,6 +128,16 @@ KNOWLEDGE = {
     "cuisine de nos grands meres": dict(
         title="La Cuisine de nos grands-mères", authors=[], type="nonfiction", genre="cooking"
     ),
+    "comte de monte cristo": dict(
+        title="Le Comte de Monte-Cristo", authors=["Alexandre Dumas"], type="fiction", genre="adventure"
+    ),
+    "art de la guerre": dict(
+        title="L'Art de la guerre",
+        authors=["Sun Tzu"],
+        type="nonfiction",
+        genre="philosophy",
+        original_title="Sunzi bingfa",
+    ),
     "magicien leva son baton": dict(
         title="Le Bâton du Magicien",
         authors=["Inconnu Anonyme"],
@@ -142,7 +152,7 @@ def smart_responder(prompt: str):
     from epub_librarian.core.text import fold
 
     data_part = prompt.split("Return the JSON object now.")[0]
-    m = re.search(r"EPUB data:\s*(\{.*?\n\})", data_part, re.S)
+    m = re.search(r"Book file data:\s*(\{.*?\n\})", data_part, re.S)
     meta = json.loads(m.group(1)) if m else {}
     hay = fold(" ".join([str(meta.get("title") or ""), meta.get("file_name", "")]))
     hay_all = fold(data_part)

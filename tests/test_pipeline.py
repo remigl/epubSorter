@@ -46,7 +46,7 @@ def test_full_cycle_never_loses_a_book(library, service):
     before = _snapshot(src)
     plan = service.preview(str(src), str(dst))
     stats = plan.stats()
-    assert stats["total"] == 19 and stats["errors"] == 1
+    assert stats["total"] == 24 and stats["errors"] == 2
     assert stats["high"] >= 12
 
     by_name = {os.path.basename(p.source_path): p for p in plan.proposals}
@@ -103,7 +103,7 @@ def test_llm_down_everything_still_works(library, tmp_path):
     res = svc.analyze(str(src))
     assert res.llm_disabled_reason
     plan = svc.build_plan(res, str(dst), str(src))
-    assert plan.stats()["total"] == 19
+    assert plan.stats()["total"] == 24
 
 
 def test_overrides_persist(library, service, tmp_path):
@@ -172,14 +172,14 @@ def test_cli_end_to_end(library, tmp_path, capsys, monkeypatch):
     assert "groupe(s) de doublons exacts" in capsys.readouterr().out
     assert cli_main([*base, "analyze", str(src), "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)
-    assert len(rows) == 19
+    assert len(rows) == 24
     assert (
         cli_main(
             [*base, "preview", str(src), "-d", str(dst), "--format", "json", "-o", str(tmp_path / "p.json")]
         )
         == 0
     )
-    assert json.loads((tmp_path / "p.json").read_text())["stats"]["total"] == 19
+    assert json.loads((tmp_path / "p.json").read_text())["stats"]["total"] == 24
     assert not dst.exists()
     # organise without --yes in a non interactive shell is refused
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)

@@ -24,7 +24,7 @@ from epub_librarian.llm.schema import build_schema, coerce, validate
 Progress = Callable[[int, int, str], None]
 
 _TEST_BOOK = (
-    'EPUB data:\n{\n "file_name": "Herbert - Dune 01.epub",\n "title": "Dune",\n'
+    'Book file data:\n{\n "file_name": "Herbert - Dune 01.epub",\n "title": "Dune",\n'
     ' "authors": ["Frank Herbert"],\n "language": "fr"\n}\n\nReturn the JSON object now.'
 )
 _FILLER = (

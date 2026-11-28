@@ -4,7 +4,7 @@ Guarantees:
 * a destination is NEVER overwritten (atomic "no-replace" primitives, not just a check);
 * the source file is only removed once an identical, verified copy exists (cross-volume moves);
 * any error leaves the source untouched (partial copies are our own temp files and are removed);
-* EPUBs are never deleted: the only removal is the source of a *completed and verified* move.
+* books (EPUB, PDF) are never deleted: the only removal is the source of a *completed and verified* move.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from typing import Callable
 from epub_librarian.core.errors import CollisionError, FileOperationError
 
 CHUNK = 1024 * 1024
+BOOK_EXTENSIONS = (".epub", ".pdf")  # the only files this module ever moves
 
 
 def norm(p: str) -> str:
@@ -165,7 +166,8 @@ def safe_move(
     # 2. destination valid
     if root is not None and not is_within(dst, root):
         raise FileOperationError(f"Destination hors de la bibliothèque refusée : {dst}")
-    if not dst.lower().endswith(".epub"):
+    src_ext = os.path.splitext(src)[1].lower()
+    if src_ext not in BOOK_EXTENSIONS or os.path.splitext(dst)[1].lower() != src_ext:
         raise FileOperationError(f"Destination invalide (extension) : {dst}")
     if norm(src) == norm(dst):
         raise FileOperationError("Source et destination identiques")

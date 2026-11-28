@@ -62,7 +62,9 @@ class DuplicatesView(QWidget):
         by_path = {b.path: b for b in books}
         self.tree.clear()
         for g in groups:
-            label = "Doublon exact" if g.kind == "exact" else "Doublon probable"
+            label = {"exact": "Doublon exact", "format": "Même livre, autre format"}.get(
+                g.kind, "Doublon probable"
+            )
             top = QTreeWidgetItem(
                 [
                     f"{label} — confiance {g.confidence:.0%} — {g.reason}",

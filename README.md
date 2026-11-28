@@ -1,8 +1,8 @@
 # EPUB Librarian
 
-**Gestionnaire de bibliothèque EPUB 100 % local, réversible et assisté par un modèle de langage local.**
+**Gestionnaire de bibliothèque EPUB et PDF 100 % local, réversible et assisté par un modèle de langage local.**
 
-EPUB Librarian prend un dossier rempli d'EPUB mal nommés (`978…epub`, `livre_final.epub`, `IMG_3847.epub`,
+EPUB Librarian prend un dossier rempli d'EPUB et de PDF mal nommés (`978…epub`, `livre_final.epub`, `IMG_3847.epub`,
 `Tolkien - LOTR.epub`…), les analyse, détecte les doublons, puis **propose** une bibliothèque propre :
 
 ```text
@@ -25,6 +25,23 @@ Rien n'est déplacé avant votre validation, rien n'est jamais supprimé ni écr
 peut être annulée.
 
 ---
+
+## PDF
+
+Les PDF sont rangés dans la même arborescence que les EPUB, avec le même nommage (l'extension `.pdf` est conservée).
+
+- Lecture en lecture seule via `pypdf` : titre, auteur, mots-clés, langue, signets (table des matières), nombre de
+  pages, texte des premières pages (ISBN, langue) et de pages réparties dans le document pour les niveaux 2 et 3.
+- Les métadonnées des PDF sont souvent fausses (« Microsoft Word - doc1.doc », auteur « Administrator ») : elles
+  sont filtrées et pèsent moins que celles d'un EPUB ; le LLM s'appuie davantage sur le texte.
+- **PDF scannés** (images sans texte) : classés d'après les métadonnées et le nom de fichier, sinon `A Trier`.
+  La reconnaissance de caractères (OCR) n'est pas incluse.
+- **PDF protégés par un mot de passe** : laissés en place (signalés en erreur). Ceux qui n'ont qu'un mot de passe
+  « propriétaire » s'ouvrent normalement.
+- **Même livre en EPUB et en PDF** : signalé « même livre, autre format » ; les deux sont conservés par défaut
+  (onglet Doublons pour choisir).
+- Formats analysés : *Réglages → Organisation → Formats analysés*, `library.formats` dans la configuration, ou
+  `--formats epub,pdf` en ligne de commande.
 
 ## Sommaire
 
@@ -79,12 +96,12 @@ python main.py                 # interface graphique
 python main.py --help          # ligne de commande
 ```
 
-Python ≥ 3.10. Dépendances : `lxml`, `PyYAML`, `jsonschema` (+ `PySide6` pour l'interface).
+Python ≥ 3.10. Dépendances : `lxml`, `PyYAML`, `jsonschema`, `pypdf` (+ `PySide6` pour l'interface).
 
 Pour essayer sans toucher à vos livres :
 
 ```bash
-python main.py demo C:\Temp\demo-livres     # crée ~20 EPUB synthétiques volontairement mal rangés
+python main.py demo C:\Temp\demo-livres     # crée ~25 EPUB et PDF synthétiques volontairement mal rangés
 ```
 
 ---
@@ -204,7 +221,7 @@ epub-librarian config show | path | init | set confidence.automatic 0.92
 epub-librarian llm models | diagnose [--apply]
 ```
 
-Options globales : `--provider ollama|llamacpp|lmstudio|none`, `--model`, `--no-llm`, `--config`, `--db`,
+Options globales : `--provider ollama|llamacpp|lmstudio|none`, `--model`, `--no-llm`, `--formats epub,pdf`, `--config`, `--db`,
 `--copy` (copier au lieu de déplacer), `-v`, `-q`. Sans `--yes`, `organize` demande confirmation.
 
 ---
@@ -256,6 +273,7 @@ avec la base `library.sqlite3` et les journaux `logs/`. Variable `EPUB_LIBRARIAN
 library:
   source_directory: ""
   destination_directory: ""
+  formats: [epub, pdf]
 organization:
   max_depth: 3
   group_by_type: true
@@ -310,6 +328,8 @@ epubSorter/
 │   ├── gui/          PySide6 : fenêtre, tableau, validation, doublons, historique, réglages, thèmes
 │   ├── core/         services applicatifs (moteur commun GUI/CLI), modèles, scan, logs, chemins
 │   ├── epub/         lecteur EPUB sûr, texte, échantillons, générateur d'EPUB synthétiques
+│   ├── pdf/          lecteur PDF (pypdf), échantillons, générateur de PDF synthétiques
+│   ├── formats.py    point d'entrée unique par format (EPUB / PDF)
 │   ├── metadata/     auteurs, titres, séries, ISBN, langue, analyse des noms de fichiers
 │   ├── classifier/   taxonomie, heuristiques, fusion de confiance, moteur multi-niveaux
 │   ├── llm/          interface LocalLLMProvider, Ollama, llama.cpp, LM Studio, schéma, réparation, garde « local »

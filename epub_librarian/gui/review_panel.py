@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from epub_librarian.classifier.taxonomy import Taxonomy
 from epub_librarian.core.models import Proposal
-from epub_librarian.epub.reader import read_epub_cover
+from epub_librarian.formats import read_cover
 from epub_librarian.metadata.series import format_series_number
 
 FIELD_LABELS = {
@@ -203,7 +203,7 @@ class ReviewPanel(QFrame):
         self.notes_label.setText("<br>".join(f"• {n}" for n in p.notes))
 
     def _load_cover(self, path: str) -> None:
-        data = read_epub_cover(path)
+        data = read_cover(path)
         pix = QPixmap()
         if data and pix.loadFromData(data):
             self.cover.setText("")

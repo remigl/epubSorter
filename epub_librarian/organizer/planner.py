@@ -167,7 +167,7 @@ class Planner:
                 source_path=b.path, sha256=b.sha256, action=ProposalAction.SKIP, destination_path=None,
                 folder_parts=[], filename=None, level=ConfidenceLevel.LOW, confidence=0.0, selected=False,
                 classification=cls, error=b.error or "Non analysé",
-                notes=["EPUB illisible : laissé en place"],
+                notes=["Fichier illisible ou protégé : laissé en place"],
             )  # fmt: skip
 
         level = ConfidenceLevel.from_score(cls.confidence, conf.automatic, conf.review)
@@ -185,13 +185,13 @@ class Planner:
             action = ProposalAction.UNSORTED
             parts = [folder_name(org.unsorted_folder)]
             stem = os.path.splitext(b.filename)[0]
-            filename = sanitize_filename(stem, ".epub", cfg.naming.max_filename_length)
+            filename = sanitize_filename(stem, b.extension or ".epub", cfg.naming.max_filename_length)
             selected = conf.preselect_low
             notes.append("Confiance faible : proposé dans « A Trier »")
         else:
             action = ProposalAction.MOVE
             parts = self.folder_parts(cls, genre_counts)
-            filename = self._filename(cls, parts, dest_root, use_number)
+            filename = self._filename(cls, parts, dest_root, use_number, b.extension or ".epub")
             selected = conf.preselect_high if level == ConfidenceLevel.HIGH else conf.preselect_review
 
         dup_id = None
@@ -216,8 +216,11 @@ class Planner:
                     f"Doublon {'exact' if exact else 'probable'} : copie proposée dans « {org.duplicates_folder} » (jamais supprimée)"
                 )
             else:
-                kind = "exact" if group.kind == "exact" else f"probable ({int(group.confidence * 100)} %)"
-                notes.append(f"Doublon {kind} — groupe {group.group_id}")
+                if group.kind == "format":
+                    notes.append(f"Même livre présent dans un autre format — groupe {group.group_id}")
+                else:
+                    kind = "exact" if group.kind == "exact" else f"probable ({int(group.confidence * 100)} %)"
+                    notes.append(f"Doublon {kind} — groupe {group.group_id}")
 
         dest = os.path.join(dest_root, *parts, filename) if filename else None
         if dest and _norm(dest) == _norm(b.path):
@@ -229,16 +232,18 @@ class Planner:
             classification=cls, duplicate_group=dup_id, notes=notes,
         )  # fmt: skip
 
-    def _filename(self, cls: Classification, parts: list[str], dest_root: str, use_number: bool) -> str:
+    def _filename(
+        self, cls: Classification, parts: list[str], dest_root: str, use_number: bool, ext: str = ".epub"
+    ) -> str:
         n = self.config.naming
         unknown = self.config.organization.unknown_author
         in_series = self._in_series_folder(cls, parts)
-        name = build_filename(cls, n, unknown, in_series, use_number)
+        name = build_filename(cls, n, unknown, in_series, use_number, ext=ext)
         if n.max_path_length:
             folder_len = len(os.path.join(dest_root, *parts)) + 1
             room = n.max_path_length - folder_len
             if len(name) > room:
-                name = build_filename(cls, n, unknown, in_series, use_number, max_len=max(40, room))
+                name = build_filename(cls, n, unknown, in_series, use_number, max_len=max(40, room), ext=ext)
         return name
 
     def _resolve_collisions(self, proposals: list[Proposal], dest_root: str) -> None:

@@ -1,4 +1,4 @@
-"""Directory scan: find EPUBs, hash them (incrementally) and extract metadata in parallel."""
+"""Directory scan: find books (EPUB, PDF), hash them (incrementally) and extract metadata in parallel."""
 
 from __future__ import annotations
 
@@ -11,13 +11,13 @@ from epub_librarian.core.events import CancelToken, ProgressCallback, safe_progr
 from epub_librarian.core.logging_setup import get_logger
 from epub_librarian.core.models import BookFile, EpubMetadata
 from epub_librarian.database.db import Database
-from epub_librarian.epub.reader import read_epub_metadata
 from epub_librarian.filesystem.hashing import sha256_file
+from epub_librarian.formats import SUPPORTED_EXTENSIONS, read_metadata
 from epub_librarian.metadata.authors import author_key, canonical_author
 
 log = get_logger("scan")
 
-EXTRACTOR_VERSION = 1
+EXTRACTOR_VERSION = 2  # 2: format / page_count / has_text fields, PDF support
 INTERNAL_DIR = ".epub-librarian"
 
 
@@ -33,7 +33,9 @@ class ScanResult:
         return [b for b in self.books if b.is_valid]
 
 
-def find_epubs(root: str, exclude: list[str] | None = None) -> list[str]:
+def find_books(
+    root: str, exclude: list[str] | None = None, extensions: tuple[str, ...] = SUPPORTED_EXTENSIONS
+) -> list[str]:
     root = os.path.abspath(root)
     excluded = [os.path.normcase(os.path.abspath(e)) for e in (exclude or []) if e]
     found: list[str] = []
@@ -44,7 +46,7 @@ def find_epubs(root: str, exclude: list[str] | None = None) -> list[str]:
             and os.path.normcase(os.path.join(dirpath, d)) not in excluded
         )  # fmt: skip
         for f in sorted(filenames):
-            if f.lower().endswith(".epub") and not f.startswith((".", "~$")):
+            if f.lower().endswith(extensions) and not f.startswith((".", "~$")):
                 full = os.path.join(dirpath, f)
                 if os.path.isfile(full) and not os.path.islink(full):
                     found.append(full)
@@ -70,7 +72,7 @@ def _process(path: str, db: Database) -> BookFile:
         book.metadata, book.error = cached
     else:
         try:
-            book.metadata = read_epub_metadata(path)
+            book.metadata = read_metadata(path)
         except EpubError as e:
             book.error = str(e)
         except Exception as e:  # never let one hostile file stop a 10 000 books scan
@@ -89,10 +91,12 @@ def scan_directory(
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     exclude: list[str] | None = None,
+    extensions: tuple[str, ...] = SUPPORTED_EXTENSIONS,
 ) -> ScanResult:
     progress = safe_progress(progress)
-    paths = find_epubs(root, exclude)
-    log.info("Scanning %s EPUB files in %s", f"{len(paths):,}", root)
+    paths = find_books(root, exclude, extensions)
+    kinds = ", ".join(e.lstrip(".").upper() for e in extensions)
+    log.info("Scanning %s files (%s) in %s", f"{len(paths):,}", kinds, root)
     result = ScanResult()
     total = len(paths)
     progress(0, total, "Lecture des fichiers…")
@@ -117,7 +121,7 @@ def scan_directory(
                         result.hashed += 1
                     if book.error:
                         result.errors.append((p, book.error))
-                        log.error("Failed to parse EPUB: %s (%s)", os.path.basename(p), book.error)
+                        log.error("Failed to read book: %s (%s)", os.path.basename(p), book.error)
                     else:
                         log.debug("Extracted metadata: %s", os.path.basename(p))
                 done += 1
@@ -146,3 +150,6 @@ def _register_authors(db: Database, books: list[BookFile]) -> None:
             if canon:
                 items.append((canon, author_key(canon), raw))
     db.register_authors(items)
+
+
+find_epubs = find_books  # backward compatible name

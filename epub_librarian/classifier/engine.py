@@ -35,7 +35,8 @@ from epub_librarian.core.events import CancelToken
 from epub_librarian.core.logging_setup import get_logger
 from epub_librarian.core.models import BookFile, Classification
 from epub_librarian.database.db import Database
-from epub_librarian.epub.samples import build_samples, full_text_chunks
+from epub_librarian.formats import samples as build_samples
+from epub_librarian.formats import text_chunks as full_text_chunks
 from epub_librarian.llm.base import LocalLLMProvider
 from epub_librarian.llm.json_repair import parse_llm_json
 from epub_librarian.llm.prompts import PROMPT_VERSION, build_prompt, notes_prompt, prompt_hash, system_prompt
@@ -118,8 +119,8 @@ class ClassificationEngine:
     def _classify(self, book: BookFile, cancel: CancelToken | None) -> Classification:
         if not book.is_valid:
             return Classification(
-                book_type="unknown", confidence=0.0, reason=f"EPUB illisible : {book.error}",
-                warnings=["EPUB corrompu ou illisible : il ne sera pas déplacé"],
+                book_type="unknown", confidence=0.0, reason=f"Fichier illisible : {book.error}",
+                warnings=["Fichier corrompu, illisible ou protégé : il ne sera pas déplacé"],
             )  # fmt: skip
         fields, extra = heuristic_candidates(book, self.taxonomy, self.known_surnames)
         best = self._decide(book, fields, extra, None, level=0)
@@ -400,7 +401,7 @@ class ClassificationEngine:
 
     @staticmethod
     def _heuristic_reason(cls: Classification, extra: dict) -> str:
-        bits = ["Classement déterministe (métadonnées EPUB et nom de fichier)"]
+        bits = ["Classement déterministe (métadonnées du fichier et nom de fichier)"]
         if extra.get("subject_hits"):
             bits.append("sujets : " + ", ".join(extra["subject_hits"][:3]))
         return " — ".join(bits)

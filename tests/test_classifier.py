@@ -116,7 +116,7 @@ def test_metadata_sufficient_skips_llm(epub_factory):
 def test_invalid_json_retry_then_success(epub_factory):
     import itertools
 
-    valid = json.dumps(smart_responder('EPUB data:\n{\n "title": "Dune"\n}'))
+    valid = json.dumps(smart_responder('Book file data:\n{\n "title": "Dune"\n}'))
     answers = itertools.chain(["not json at all"], itertools.repeat(valid))
     llm = MockProvider(lambda p: next(answers))
     eng = _engine(llm)

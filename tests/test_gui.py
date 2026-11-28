@@ -61,13 +61,13 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
 
     w.start_analysis()
     _wait(w, qapp)
-    assert w.plan is not None and w.model.rowCount() == 19
-    assert w.proxy.rowCount() == 19
-    assert "19" in w.summary_label.text()
+    assert w.plan is not None and w.model.rowCount() == 24
+    assert w.proxy.rowCount() == 24
+    assert "24" in w.summary_label.text()
 
     # filters and search
     w._set_filter("duplicates")
-    assert w.proxy.rowCount() == 3
+    assert w.proxy.rowCount() == 5  # Fondation x3 + Sapiens EPUB/PDF
     w._set_filter("all")
     w.search.setText("tolkien")
     assert w.proxy.rowCount() == 2

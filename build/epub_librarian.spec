@@ -10,7 +10,7 @@ from PyInstaller.utils.hooks import collect_submodules
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 ICON = os.path.join(ROOT, "resources", "icon.ico")
 DATAS = [(os.path.join(ROOT, "resources"), "resources")]
-HIDDEN = collect_submodules("epub_librarian") + ["jsonschema_specifications"]
+HIDDEN = collect_submodules("epub_librarian") + collect_submodules("pypdf") + ["jsonschema_specifications"]
 EXCLUDES = [
     "tkinter", "unittest", "pytest", "PIL",
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebChannel", "PySide6.Qt3DCore",

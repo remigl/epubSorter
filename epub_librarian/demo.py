@@ -1,4 +1,4 @@
-"""A small, deliberately messy library of synthetic EPUBs to try the application safely."""
+"""A small, deliberately messy library of synthetic EPUBs and PDFs to try the application safely."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 from epub_librarian.epub.synthetic import make_epub
+from epub_librarian.pdf.synthetic import make_pdf
 
 _SF = "Les vaisseaux quittèrent la station orbitale. L'empire galactique s'effondrait et les robots calculaient l'avenir. "
 _FANTASY = "Le magicien leva son bâton. Les elfes et les nains marchaient vers la montagne du dragon. "
@@ -192,4 +193,16 @@ def make_demo_library(directory: str | os.PathLike) -> list[Path]:
     shutil.copy(d / "9782070360536.epub", d / "Téléchargements" / "Fondation (copie).epub")
     out.append(d / "Téléchargements" / "Fondation (copie).epub")
     out.append(make_epub(d / "corrompu.epub", corrupt="truncated"))
+    # PDFs: a clean one, the same book as an EPUB, Word junk metadata, a scan without text, a broken file.
+    pdfs = d / "PDF"
+    out.append(make_pdf(pdfs / "Le Comte de Monte-Cristo.pdf", title="Le Comte de Monte-Cristo",
+                        author="Alexandre Dumas", keywords="Roman; Aventure", page_count=12))  # fmt: skip
+    out.append(make_pdf(pdfs / "Sapiens (PDF).pdf", title="Sapiens", author="Yuval Noah Harari",
+                        keywords="Histoire", isbn="9782226257017", pages=None, page_count=10))  # fmt: skip
+    art = ("L'art de la guerre. Sun Tzu dit : la guerre est d'une importance vitale pour l'État. "
+           "Connais ton ennemi et connais-toi toi-même. Le général habile soumet l'ennemi sans combat. ")  # fmt: skip
+    out.append(make_pdf(pdfs / "doc_final_v2.pdf", title="Microsoft Word - doc_final_v2.doc", author="Administrator",
+                        pages=["", *[art * 10 for _ in range(8)]]))  # fmt: skip
+    out.append(make_pdf(pdfs / "scan_0042.pdf", title=None, author=None, scanned=True, page_count=4))
+    out.append(make_pdf(pdfs / "abime.pdf", corrupt=True))
     return out

@@ -1,4 +1,4 @@
-"""Deterministic candidates (no LLM): EPUB metadata, file name, subjects, ISBN..."""
+"""Deterministic candidates (no LLM): embedded metadata (EPUB / PDF), file name, subjects, ISBN..."""
 
 from __future__ import annotations
 
@@ -38,10 +38,12 @@ def heuristic_candidates(
     extra: dict = {"subtitle": None, "subject_hits": []}
     m = book.metadata
     fname = parse_filename(book.path, known_surnames)
+    # PDF metadata are often junk ("Microsoft Word - ...", author "Administrator"): trusted less.
+    k = 0.8 if (m is not None and m.format == "pdf") else 1.0
 
     opf_authors = normalize_author_list(m.authors) if m else []
     if opf_authors:
-        f["authors"].append(Candidate(opf_authors, 0.88, "epub"))
+        f["authors"].append(Candidate(opf_authors, 0.88 * k, "epub"))
     if fname.authors:
         f["authors"].append(Candidate(fname.authors, fname.author_confidence, "filename"))
 
@@ -66,7 +68,7 @@ def heuristic_candidates(
             same_as_file = (
                 os.path.splitext(book.filename)[0].strip().lower() == (m.title or "").strip().lower()
             )
-            f["title"].append(Candidate(main, 0.7 if same_as_file else 0.85, "epub"))
+            f["title"].append(Candidate(main, (0.7 if same_as_file else 0.85) * k, "epub"))
     if fname.title:
         f["title"].append(Candidate(fname.title, fname.title_confidence, "filename"))
 
@@ -86,9 +88,9 @@ def heuristic_candidates(
     if m and m.language:
         lang = normalize_language(m.language)
         if lang:
-            f["language"].append(Candidate(lang, 0.9, "epub"))
+            f["language"].append(Candidate(lang, 0.9 * k, "epub"))
     if m and m.isbn:
-        f["isbn"].append(Candidate(m.isbn, 0.97, "epub"))
+        f["isbn"].append(Candidate(m.isbn, 0.97 if k == 1.0 else 0.9, "epub"))
     elif fname.isbn:
         f["isbn"].append(Candidate(fname.isbn, 0.8, "filename"))
 
@@ -108,7 +110,7 @@ def heuristic_candidates(
         (tid, gid), n = votes.most_common(1)[0]
         total = sum(votes.values())
         agreement = n / total
-        conf = min(0.88, 0.72 + 0.05 * (n - 1)) * (0.6 + 0.4 * agreement)
+        conf = min(0.88, 0.72 + 0.05 * (n - 1)) * (0.6 + 0.4 * agreement) * k
         f["genre"].append(Candidate(gid, round(conf, 3), "subjects"))
         f["type"].append(Candidate(tid, round(min(0.85, conf + 0.05), 3), "subjects"))
     for tid, n in type_votes.items():

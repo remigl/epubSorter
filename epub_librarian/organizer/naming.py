@@ -35,6 +35,7 @@ def build_filename(
     in_series_folder: bool = False,
     use_series_number: bool = True,
     max_len: int | None = None,
+    ext: str = ".epub",
 ) -> str:
     number = format_series_number(cls.series_number, settings.number_padding) if use_series_number else ""
     values = {
@@ -61,7 +62,7 @@ def build_filename(
         and not number
     ):
         stem = stem[: -len(f" - {values['title']}")]  # "Dune - Dune" without number -> "Dune"
-    return sanitize_filename(stem, ".epub", max_len or settings.max_filename_length)
+    return sanitize_filename(stem, ext, max_len or settings.max_filename_length)
 
 
 def folder_name(name: str, max_len: int = 80) -> str:

@@ -10,6 +10,15 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 
 from epub_librarian.epub.synthetic import make_epub  # noqa: E402
+from epub_librarian.pdf.synthetic import make_pdf  # noqa: E402
+
+PDF_FIXTURES = {
+    "valid.pdf": dict(title="Le Comte de Monte-Cristo", author="Alexandre Dumas", keywords="Roman; Aventure"),
+    "word_junk.pdf": dict(title="Microsoft Word - doc1.doc", author="Administrator"),
+    "no_metadata.pdf": dict(title=None, author=None),
+    "scanned.pdf": dict(title=None, author=None, scanned=True),
+    "corrupted.pdf": dict(corrupt=True),
+}
 
 FIXTURES = {
     "valid_epub3.epub": dict(
@@ -49,7 +58,12 @@ def main() -> None:
     for name, kw in FIXTURES.items():
         make_epub(out / name, chapter_count=3, chapter_paragraphs=4, **kw)
     shutil.copy(out / "valid_epub3.epub", out / "valid_epub3_copy.epub")  # exact duplicate
-    print(f"{len(list(out.glob('*.epub')))} fixtures written to {out}")
+    pdf_out = HERE / "pdf"
+    if pdf_out.exists():
+        shutil.rmtree(pdf_out)
+    for name, kw in PDF_FIXTURES.items():
+        make_pdf(pdf_out / name, page_count=4, **kw)
+    print(f"{len(list(out.glob('*.epub')))} EPUB and {len(list(pdf_out.glob('*.pdf')))} PDF fixtures written")
 
 
 if __name__ == "__main__":

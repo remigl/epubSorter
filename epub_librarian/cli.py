@@ -51,6 +51,9 @@ def _build_service(args: argparse.Namespace) -> LibraryService:
         cfg.llm.provider = "none"
     if getattr(args, "copy", False):
         cfg.organization.mode = "copy"
+    if getattr(args, "formats", None):
+        cfg.library.formats = [f.strip().lower() for f in args.formats.split(",")]
+        cfg.validate()
     db = Database(args.db) if args.db else None
     return LibraryService(cfg, db)
 
@@ -69,7 +72,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
     svc = _build_service(args)
     res = svc.scan(args.source, _progress_printer(not args.quiet))
     print(
-        f"{len(res.books)} EPUB trouvés — {res.hashed} analysés, {res.reused} depuis le cache, {len(res.errors)} erreurs"
+        f"{len(res.books)} livres (EPUB/PDF) trouvés — {res.hashed} analysés, {res.reused} depuis le cache, {len(res.errors)} erreurs"
     )
     exact: dict[str, list[str]] = {}
     for b in res.books:
@@ -239,7 +242,9 @@ def cmd_duplicates(args: argparse.Namespace) -> int:
     if not res.duplicates:
         print("Aucun doublon détecté.")
     for g in res.duplicates:
-        label = "Doublon exact" if g.kind == "exact" else "Doublon probable"
+        label = {"exact": "Doublon exact", "format": "Même livre, autre format"}.get(
+            g.kind, "Doublon probable"
+        )
         print(f"\n{label} — confiance {g.confidence:.0%} — {g.reason}")
         for p in g.paths:
             print(f"  {'★' if p == g.best_path else ' '} {p}")
@@ -330,7 +335,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
     from epub_librarian.demo import make_demo_library
 
     paths = make_demo_library(args.directory)
-    print(f"{len(paths)} EPUB de démonstration créés dans {args.directory}")
+    print(f"{len(paths)} livres de démonstration (EPUB et PDF) créés dans {args.directory}")
     return 0
 
 
@@ -354,7 +359,7 @@ def cmd_search(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="epub-librarian", description=f"{APP_NAME} {__version__} — bibliothèque EPUB 100 % locale"
+        prog="epub-librarian", description=f"{APP_NAME} {__version__} — bibliothèque EPUB / PDF 100 % locale"
     )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("--config", help="fichier de configuration YAML")
@@ -362,6 +367,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--provider", choices=[*PROVIDERS.keys(), "none"], help="fournisseur LLM local")
     p.add_argument("--model", help="modèle local à utiliser")
     p.add_argument("--no-llm", action="store_true", help="métadonnées et heuristiques uniquement")
+    p.add_argument("--formats", help="formats analysés, ex. epub,pdf (défaut : configuration)")
     p.add_argument("-q", "--quiet", action="store_true")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="command", required=True)
@@ -421,7 +427,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--apply", action="store_true", help="enregistrer la recommandation du diagnostic")
     s.set_defaults(func=cmd_llm)
 
-    s = sub.add_parser("demo", help="crée une petite bibliothèque EPUB synthétique pour essayer")
+    s = sub.add_parser("demo", help="crée une petite bibliothèque synthétique (EPUB et PDF) pour essayer")
     s.add_argument("directory")
     s.set_defaults(func=cmd_demo)
 

@@ -115,7 +115,9 @@ class MainWindow(QMainWindow):
         card.setObjectName("card")
         grid = QGridLayout(card)
         self.src_edit = QLineEdit(self.config.library.source_directory)
-        self.src_edit.setPlaceholderText("Glissez-déposez un dossier ici, ou cliquez sur Parcourir…")
+        self.src_edit.setPlaceholderText(
+            "Dossier contenant vos EPUB / PDF — glissez-déposez-le ici, ou cliquez sur Parcourir…"
+        )
         self.dst_edit = QLineEdit(self.config.library.destination_directory)
         self.dst_edit.setPlaceholderText("Dossier de la bibliothèque organisée (ex. D:\\Bibliotheque)")
         b_src = QPushButton("Parcourir…")

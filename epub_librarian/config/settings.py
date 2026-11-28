@@ -21,6 +21,7 @@ log = get_logger("config")
 class LibrarySettings:
     source_directory: str = ""
     destination_directory: str = ""
+    formats: list[str] = field(default_factory=lambda: ["epub", "pdf"])  # analysed formats
 
 
 @dataclass
@@ -172,6 +173,10 @@ class AppConfig:
         self.llm.temperature = _clamp(self.llm.temperature, 0.0, 2.0)
         self.llm.concurrency = max(1, min(int(self.llm.concurrency), 16))
         self.llm.max_retries = max(0, min(int(self.llm.max_retries), 5))
+        fmts = self.library.formats
+        if isinstance(fmts, str):
+            fmts = [f.strip().lower() for f in fmts.split(",")]
+        self.library.formats = [f for f in (fmts or []) if f in ("epub", "pdf")] or ["epub", "pdf"]
         if self.llm.structured_output not in ("schema", "json", "off"):
             self.llm.structured_output = "schema"
         self.analysis.llm_trust = _clamp(self.analysis.llm_trust, 0.1, 1.0)

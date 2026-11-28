@@ -34,3 +34,17 @@ def test_special_chars_are_sanitized(tmp_path):
     assert names["corrupted_zip.epub"].error and names["truncated.epub"].error
     assert names["valid_epub3_copy.epub"].duplicate_group is not None
     assert plan.stats()["errors"] == 2
+
+
+def test_pdf_fixtures(tmp_path):
+    pdfs = FIXTURES / "pdf"
+    assert len(list(pdfs.glob("*.pdf"))) == 5
+    with pytest.raises(EpubError):
+        read_epub_metadata  # noqa: B018 (imported for the EPUB tests)
+        from epub_librarian.formats import read_metadata
+
+        read_metadata(str(pdfs / "corrupted.pdf"))
+    from epub_librarian.formats import read_metadata
+
+    assert read_metadata(str(pdfs / "scanned.pdf")).has_text is False
+    assert read_metadata(str(pdfs / "valid.pdf")).authors == ["Alexandre Dumas"]

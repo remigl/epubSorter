@@ -154,6 +154,14 @@ class SettingsDialog(QDialog):
         self.unsorted = QLineEdit(o.unsorted_folder)
         self.dups = QLineEdit(o.duplicates_folder)
         self.unknown_author = QLineEdit(o.unknown_author)
+        fmts = self.cfg.library.formats
+        self.fmt_epub = _check("EPUB", "epub" in fmts)
+        self.fmt_pdf = _check("PDF", "pdf" in fmts)
+        frow = QHBoxLayout()
+        frow.addWidget(self.fmt_epub)
+        frow.addWidget(self.fmt_pdf)
+        frow.addStretch(1)
+        f.addRow("Formats analysés :", frow)
         f.addRow("Profondeur maximale :", self.max_depth)
         for cb in (self.g_type, self.g_genre, self.g_author, self.g_series):
             f.addRow("", cb)
@@ -321,6 +329,9 @@ class SettingsDialog(QDialog):
         c.llm.max_retries = self.retries.value()
         c.llm.allow_lan = self.allow_lan.isChecked()
         c.llm.structured_output = self.structured.currentData()
+        c.library.formats = [
+            f for f, cb in (("epub", self.fmt_epub), ("pdf", self.fmt_pdf)) if cb.isChecked()
+        ]
         o = c.organization
         o.max_depth = self.max_depth.value()
         o.group_by_type, o.group_by_genre = self.g_type.isChecked(), self.g_genre.isChecked()
