@@ -127,7 +127,7 @@ Chargez un modèle, démarrez le serveur local (onglet *Developer*), fournisseur
 | Réglage | Défaut | Effet |
 |---|---|---|
 | Température | 0.1 | Réponses stables et reproductibles |
-| Contexte | automatique | Calculé selon la taille du prompt (2k–32k) |
+| Contexte | automatique (4096) | **Fixe** pour toute la session : changer de taille ferait recharger le modèle sur le GPU. Les extraits sont raccourcis pour tenir dedans. |
 | Requêtes simultanées | 1 | Augmentez si votre machine le permet |
 | Délai max. | 180 s | Au-delà, le livre est classé sur ses métadonnées |
 
@@ -146,7 +146,9 @@ puis passe aux métadonnées. Pour trouver la cause :
 - **plante même sans JSON** → problème GPU/moteur : `ollama run <modèle> "bonjour"`, pilote graphique à jour,
   modèle plus petit (`qwen2.5:3b`), ou LM Studio (moteur Vulkan) ;
 - **plante seulement avec le schéma** → *Sortie structurée : JSON simple* (le diagnostic peut l'appliquer) ;
-- **plante seulement sur les longs prompts** → réduire la taille des extraits ou fixer le contexte à 4096.
+- **plante seulement sur les longs prompts** → réduire la taille des extraits ou fixer le contexte à 4096 ;
+- **`ErrorOutOfDeviceMemory` / `out-of-memory` dans le journal** → mémoire vidéo saturée : laissez le contexte sur
+  « Automatique », fermez les applications qui utilisent le GPU, ou prenez un modèle plus petit (`qwen2.5:3b`).
 
 ---
 

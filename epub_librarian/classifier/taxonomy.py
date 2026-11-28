@@ -650,7 +650,7 @@ class Taxonomy:
         for tid, t in self.data["types"].items():
             lines.append(f'- type "{tid}" ({t.get("folder") or "inconnu"})')
             for gid, g in self.data["genres"].get(tid, {}).items():
-                examples = ", ".join(g.get("aliases", [])[:6])
+                examples = ", ".join(g.get("aliases", [])[1:4])
                 lines.append(f'    - genre "{gid}" = {g["folder"]} (ex. {examples})')
         return "\n".join(lines)
 

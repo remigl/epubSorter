@@ -108,7 +108,7 @@ class SettingsDialog(QDialog):
         mrow.addWidget(self.model, 1)
         mrow.addWidget(refresh)
         self.temperature = _dspin(0, 2, 0.05, c.temperature)
-        self.context = _spin(0, 131072, c.context, "Automatique")
+        self.context = _spin(0, 131072, c.context, "Automatique (4096, fixe)")
         self.context.setSingleStep(1024)
         self.timeout = _dspin(5, 3600, 5, c.timeout, 0)
         self.concurrency = _spin(1, 16, c.concurrency)

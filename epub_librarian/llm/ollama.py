@@ -65,11 +65,12 @@ class OllamaProvider(LocalLLMProvider):
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": prompt}
         ]
-        ctx = self.options.context or self.auto_context(prompt, system, self.options.max_output_tokens)
+        ctx = self.context_size()  # constant: a different num_ctx would reload the model on the GPU
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
             "stream": False,
+            "keep_alive": "15m",  # keep the model on the GPU between books
             "options": {
                 "temperature": self.options.temperature,
                 "num_ctx": ctx,

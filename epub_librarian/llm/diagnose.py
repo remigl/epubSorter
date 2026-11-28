@@ -219,7 +219,7 @@ def diagnose(
     # 6. long prompt like analysis level 2
     best = "schema" if schema_check.ok else ("json" if json_ok else "off")
     long_prompt = _TEST_BOOK.replace(
-        "Return the JSON", "Beginning of the book:\n" + _FILLER * 40 + "\n\nReturn the JSON"
+        "Return the JSON", "Beginning of the book:\n" + _FILLER * 20 + "\n\nReturn the JSON"
     )
 
     def long() -> str:
@@ -253,9 +253,21 @@ def diagnose(
     return _finish(report)
 
 
+_OOM = re.compile(
+    r"out ?of ?(device )?memory|outofdevicememory|failed to allocate|cudaMalloc failed|oom", re.I
+)
+
+
 def _finish(report: DiagnosticReport) -> DiagnosticReport:
     path = ollama_log_path()
     if path is not None and any(not c.ok for c in report.checks):
         report.log_path = str(path)
         report.log_excerpt = read_log_excerpt(path)
+        if any(_OOM.search(line) for line in report.log_excerpt):
+            report.advice.insert(
+                0,
+                "Le journal Ollama indique un manque de mémoire vidéo (out of memory). Fermez les applications qui "
+                "utilisent le GPU (jeux, navigateur avec accélération matérielle…), gardez le contexte sur "
+                "« Automatique » (4096) ou essayez un modèle plus petit (qwen2.5:3b).",
+            )
     return report

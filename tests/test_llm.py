@@ -343,3 +343,35 @@ def test_log_excerpt(tmp_path):
                    "time=3 level=ERROR msg=\"llama runner terminated\" error=\"exit status 0xc0000005\"\n")  # fmt: skip
     lines = read_log_excerpt(log)
     assert len(lines) == 2 and "exit status" in lines[1]
+
+
+def test_context_is_constant_to_avoid_model_reloads(server):
+    """Changing num_ctx between requests makes Ollama reload the model (Vulkan out-of-memory)."""
+    handler, url = server
+    _ollama_routes(handler, lambda p: (200, {"message": {"content": "{}"}}))
+    p = OllamaProvider(model="qwen2.5:7b", base_url=url)
+    p.analyze("court", schema={"type": "object"})
+    p.analyze("long " * 3000, system="s" * 4000, schema={"type": "object"})
+    ctxs = {payload["options"]["num_ctx"] for _, payload in handler.requests}
+    assert ctxs == {4096}
+    assert all(payload["keep_alive"] for _, payload in handler.requests)
+
+
+def test_prompts_fit_in_context(epub_factory):
+    from epub_librarian.classifier.engine import ClassificationEngine
+    from epub_librarian.config.settings import AppConfig
+    from epub_librarian.core.models import BookFile
+    from epub_librarian.epub.reader import read_epub_metadata
+    from epub_librarian.llm.mock import MockProvider
+    from epub_librarian.llm.prompts import system_prompt
+
+    seen = []
+    prov = MockProvider(lambda pr: seen.append(pr) or {"type": "unknown", "confidence": 0.1})
+    path = epub_factory("IMG_1.epub", title=None, authors=[], chapter_count=40, description="d" * 3000)
+    book = BookFile(str(path), "h", 1, 1, read_epub_metadata(str(path)))
+    cfg = AppConfig()
+    cfg.analysis.sample_chars = 20000  # user asks for huge excerpts: they are clamped to the context
+    ClassificationEngine(cfg, TAX, None, prov).classify(book)
+    budget = prov.prompt_budget_chars(system_prompt(TAX))
+    assert seen and all(len(s) <= budget for s in seen)
+    assert any(s.startswith("Analysis level 2") for s in seen)

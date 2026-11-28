@@ -166,10 +166,17 @@ class ClassificationEngine:
         return best
 
     # ------------------------------------------------------------------ LLM calls
+    def _sample_budget(self, book: BookFile, level: int, share: float = 1.0) -> int:
+        """Excerpt size that keeps the prompt inside the (fixed) context window."""
+        assert self.provider is not None
+        base = len(build_prompt(book, level))
+        room = self.provider.prompt_budget_chars(self.system) - base - 600  # toc / labels overhead
+        return max(800, min(int(self.config.analysis.sample_chars * share), room))
+
     def _ask_level(self, book: BookFile, level: int) -> dict[str, Any] | None:
         samples = notes = None
         if level == 2:
-            samples = build_samples(book.path, self.config.analysis.sample_chars)
+            samples = build_samples(book.path, self._sample_budget(book, 2))
         elif level == 3:
             chunks = full_text_chunks(
                 book.path, self.config.analysis.level3_chunk_chars, self.config.analysis.level3_max_chunks
@@ -181,12 +188,18 @@ class ClassificationEngine:
                     notes.append(n)
                 if not self.llm_active:
                     return None
-            samples = build_samples(book.path, self.config.analysis.sample_chars // 2)
+            samples = build_samples(book.path, max(500, self._sample_budget(book, 3, 0.5) - 700 * len(notes)))
         prompt = build_prompt(book, level, samples, notes)
+        budget = self.provider.prompt_budget_chars(self.system) if self.provider else len(prompt)
+        if (
+            len(prompt) > budget
+        ):  # last safety net: never overflow the context (it would drop the instructions)
+            prompt = prompt[: budget - 40] + "\n\nReturn the JSON object now."
         return self._ask(book, level, prompt)
 
     def _ask_notes(self, book: BookFile, chunk: str, i: int, total: int) -> str | None:
-        prompt = notes_prompt(chunk, i, total)
+        assert self.provider is not None
+        prompt = notes_prompt(chunk[: self.provider.prompt_budget_chars(None) - 400], i, total)
         raw = self._call(book, 30 + i, prompt, NOTES_SCHEMA, system=None)
         if raw is None:
             return None
