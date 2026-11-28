@@ -103,6 +103,16 @@ CREATE TABLE IF NOT EXISTS created_dirs (
     PRIMARY KEY (batch_id, path)
 );
 
+CREATE TABLE IF NOT EXISTS metadata_backups (
+    op_id          INTEGER PRIMARY KEY,
+    format         TEXT NOT NULL,
+    backup         BLOB,
+    backup_name    TEXT,
+    original_size  INTEGER NOT NULL,
+    original_sha   TEXT NOT NULL,
+    new_sha        TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key    TEXT PRIMARY KEY,
     value  TEXT
@@ -425,6 +435,37 @@ class Database:
 
     def created_dirs(self, batch_id: int) -> list[str]:
         return [r["path"] for r in self._all("SELECT path FROM created_dirs WHERE batch_id=?", (batch_id,))]
+
+    def save_metadata_backup(self, op_id: int, fmt: str, backup: bytes, backup_name: str,
+                             original_size: int, original_sha: str, new_sha: str) -> None:  # fmt: skip
+        with self.tx() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO metadata_backups VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (op_id, fmt, backup, backup_name, original_size, original_sha, new_sha),
+            )
+
+    def get_metadata_backup(self, op_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM metadata_backups WHERE op_id=?", (op_id,))
+
+    def clone_book(self, old_sha: str, new_sha: str) -> None:
+        """A file whose metadata were rewritten keeps its analysis (no new LLM call)."""
+        with self.tx() as c:
+            row = c.execute(
+                "SELECT classification_json, classifier_key, classified_at, overrides_json FROM books WHERE sha256=?",
+                (old_sha,),
+            ).fetchone()
+            if row is None:
+                return
+            c.execute(
+                "UPDATE books SET classification_json=?, classifier_key=?, classified_at=?, overrides_json=? WHERE sha256=?",
+                (
+                    row["classification_json"],
+                    row["classifier_key"],
+                    row["classified_at"],
+                    row["overrides_json"],
+                    new_sha,
+                ),
+            )
 
     # ------------------------------------------------------------------ settings
     def get_setting(self, key: str, default: str | None = None) -> str | None:

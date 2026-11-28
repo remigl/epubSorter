@@ -185,6 +185,11 @@ class SettingsDialog(QDialog):
         self.max_authors = _spin(1, 10, n.max_authors)
         self.max_name = _spin(40, 240, n.max_filename_length)
         self.max_path = _spin(0, 4000, n.max_path_length, "Illimité")
+        self.author_format = QComboBox()
+        self.author_format.addItem("Prénom Nom (Fiodor Dostoïevski)", "first_last")
+        self.author_format.addItem("Nom, Prénom (Dostoïevski, Fiodor)", "last_first")
+        self.author_format.setCurrentIndex(max(0, self.author_format.findData(n.author_format)))
+        f.addRow("Nom des auteurs :", self.author_format)
         f.addRow("Livre :", self.template)
         f.addRow("Livre d'une série :", self.series_template)
         f.addRow("Dans un dossier de série :", self.series_folder_template)
@@ -254,7 +259,14 @@ class SettingsDialog(QDialog):
         self.confirm = _check("Demander confirmation avant d'appliquer", s.require_confirmation)
         self.backup = _check("Journal de secours dans la bibliothèque (.epub-librarian)", s.create_backup_log)
         self.verify = _check("Vérifier les fichiers après déplacement", s.verify_hash_after_move)
-        for cb in (never, self.confirm, self.backup, self.verify):
+        self.write_meta = _check(
+            "Corriger les métadonnées dans les fichiers rangés (titre, auteur, série, genre, ISBN) — annulable",
+            self.cfg.metadata.write_on_apply,
+        )
+        self.genre_subject = _check(
+            "Ajouter le genre aux sujets / mots-clés", self.cfg.metadata.add_genre_subject
+        )
+        for cb in (never, self.confirm, self.backup, self.verify, self.write_meta, self.genre_subject):
             f.addRow("", cb)
         return w
 
@@ -345,11 +357,12 @@ class SettingsDialog(QDialog):
         o.duplicates_folder = self.dups.text().strip() or "Doublons"
         o.unknown_author = self.unknown_author.text().strip() or "Auteur inconnu"
         n = c.naming
-        n.template = self.template.text().strip() or "{author} - {title}"
+        n.template = self.template.text().strip() or "{title}"
         n.series_template = self.series_template.text().strip() or n.template
-        n.series_folder_template = self.series_folder_template.text().strip() or "{series_number} - {title}"
+        n.series_folder_template = self.series_folder_template.text().strip() or "{title}"
         n.number_padding, n.max_authors = self.padding.value(), self.max_authors.value()
         n.max_filename_length, n.max_path_length = self.max_name.value(), self.max_path.value()
+        n.author_format = self.author_format.currentData()
         k = c.confidence
         k.automatic, k.review = self.auto.value(), self.review.value()
         k.series, k.series_number = self.series_thr.value(), self.series_num.value()
@@ -363,5 +376,7 @@ class SettingsDialog(QDialog):
         s = c.safety
         s.require_confirmation, s.create_backup_log = self.confirm.isChecked(), self.backup.isChecked()
         s.verify_hash_after_move = self.verify.isChecked()
+        c.metadata.write_on_apply = self.write_meta.isChecked()
+        c.metadata.add_genre_subject = self.genre_subject.isChecked()
         c.validate()
         return c

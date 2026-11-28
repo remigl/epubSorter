@@ -5,6 +5,7 @@ UI -> LibraryService -> (scanner, classifier, duplicates, planner, safe filesyst
 
 from __future__ import annotations
 
+import base64
 import os
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -27,19 +28,20 @@ from epub_librarian.core.models import (
     UndoResult,
 )
 from epub_librarian.core.paths import default_database_path
-from epub_librarian.core.scanner import INTERNAL_DIR, ScanResult, scan_directory
+from epub_librarian.core.scanner import EXTRACTOR_VERSION, INTERNAL_DIR, ScanResult, scan_directory
 from epub_librarian.core.text import compact
 from epub_librarian.database.db import Database
 from epub_librarian.duplicates.detector import detect_duplicates
 from epub_librarian.filesystem.hashing import sha256_file
 from epub_librarian.filesystem.journal import JsonlJournal
 from epub_librarian.filesystem.safe_ops import norm, remove_empty_dirs, safe_move
-from epub_librarian.formats import extensions_for
+from epub_librarian.formats import extensions_for, read_metadata
 from epub_librarian.llm.base import LocalLLMProvider
 from epub_librarian.llm.factory import create_provider
 from epub_librarian.metadata.author_resolver import AuthorGroup, resolve_authors
 from epub_librarian.metadata.authors import canonical_author
 from epub_librarian.organizer.planner import Plan, Planner
+from epub_librarian.writer import MetadataUpdate, MetadataWriteSkipped, diff, restore_metadata, write_metadata
 
 log = get_logger("service")
 
@@ -163,9 +165,18 @@ class LibraryService:
             if self.config.organization.unify_authors
             else analysis.classifications
         )
-        return self.planner.build(
+        plan = self.planner.build(
             analysis.books, classifications, analysis.duplicates, source or "", destination
         )
+        if self.config.metadata.write_on_apply:
+            books = {b.path: b for b in analysis.books}
+            for p in plan.proposals:
+                if p.action == ProposalAction.MOVE and p.source_path in books:
+                    upd = self.metadata_update(p)
+                    changes = diff(books[p.source_path].metadata, upd) if upd else []
+                    if changes:
+                        p.notes.append("Métadonnées corrigées dans le fichier : " + ", ".join(changes))
+        return plan
 
     # ------------------------------------------------------------------ authors
     def author_groups(self, analysis: AnalysisResult) -> list[AuthorGroup]:
@@ -328,6 +339,61 @@ class LibraryService:
             self.db.upsert_file(p.destination_path, p.sha256, st.st_size, st.st_mtime_ns)
         result.done += 1
         log.info("Move completed: %s -> %s", os.path.basename(p.source_path), p.destination_path)
+        if self.config.metadata.write_on_apply and p.action == ProposalAction.MOVE and p.classification:
+            self._write_metadata(p, batch_id, book, journal, result)
+
+    def metadata_update(self, p: Proposal) -> MetadataUpdate | None:
+        if p.classification is None:
+            return None
+        return MetadataUpdate.from_classification(p.classification, self.taxonomy, self.config)
+
+    def _write_metadata(
+        self,
+        p: Proposal,
+        batch_id: int,
+        book: BookFile | None,
+        journal: JsonlJournal | None,
+        result: ApplyResult,
+    ) -> None:
+        """Correct the metadata inside the organised file. A failure never undoes the move."""
+        path = p.destination_path
+        upd = self.metadata_update(p)
+        if path is None or upd is None or book is None or not book.is_valid:
+            return
+        op_id = self.db.add_operation(batch_id, "metadata", path, path, p.sha256, os.path.getsize(path))
+        try:
+            res = write_metadata(path, book.metadata, upd)
+        except MetadataWriteSkipped as e:
+            self.db.update_operation(op_id, "skipped", str(e))
+            log.info("Metadata left as is: %s (%s)", os.path.basename(path), e)
+            return
+        except (FileOperationError, OSError, ValueError) as e:
+            self.db.update_operation(op_id, "failed", str(e))
+            result.metadata_failed += 1
+            log.warning("Metadata not written, file unchanged: %s (%s)", os.path.basename(path), e)
+            return
+        if res is None:
+            self.db.update_operation(op_id, "skipped", "déjà correctes")
+            return
+        self.db.save_metadata_backup(op_id, res.format, res.backup, res.backup_name, res.original_size,
+                                     res.original_sha, res.new_sha)  # fmt: skip
+        if journal:
+            journal.write(
+                op_id=op_id, op="metadata", status="done", path=path, format=res.format,
+                backup_name=res.backup_name, backup_b64=base64.b64encode(res.backup).decode(),
+                original_size=res.original_size, original_sha=res.original_sha, new_sha=res.new_sha,
+            )  # fmt: skip
+        self.db.update_operation(op_id, "done")
+        # The file has a new hash: keep its analysis and its fresh metadata in the cache.
+        st = os.stat(path)
+        self.db.upsert_file(path, res.new_sha, st.st_size, st.st_mtime_ns)
+        try:
+            self.db.save_metadata(res.new_sha, read_metadata(path), None, EXTRACTOR_VERSION)
+            self.db.clone_book(p.sha256, res.new_sha)
+        except Exception as e:  # cache only
+            log.debug("Cache update after metadata write failed: %s", e)
+        result.metadata_written += 1
+        log.info("Metadata written (%s): %s", ", ".join(res.changed), os.path.basename(path))
 
     # ------------------------------------------------------------------ undo
     def undo(self, batch_id: int | None = None, progress: ProgressCallback | None = None) -> UndoResult:
@@ -344,11 +410,22 @@ class LibraryService:
             "undo", f"Annulation du lot {bid}", batch["destination"], batch["source"]
         )
         log.info("Undoing batch %d (%d operations)", bid, len(ops))
+        restored_meta: set[str] = set()
         for i, o in enumerate(reversed(ops), 1):
             progress(i - 1, len(ops), os.path.basename(o.dst))
+            if o.op == "metadata":  # always undone before the move of the same file (reverse order)
+                try:
+                    self._undo_metadata(o)
+                    restored_meta.add(o.dst)
+                    self.db.update_operation(o.id, "undone")  # type: ignore[arg-type]
+                except (FileOperationError, OSError) as e:
+                    result.failed += 1
+                    result.errors.append((o.dst, f"métadonnées non restaurées : {e}"))
+                    log.error("Metadata undo failed for %s: %s", o.dst, e)
+                continue
             try:
                 if o.op == "move":
-                    self._undo_move(o.src, o.dst, o.size)
+                    self._undo_move(o.src, o.dst, None if o.dst in restored_meta else o.size)
                     self.db.mark_file_moved(o.dst, o.src)
                 else:  # copy: the copy is moved aside (never deleted), the original was never touched
                     self._undo_copy(o.src, o.dst, o.sha256, batch["destination"], bid)
@@ -365,6 +442,23 @@ class LibraryService:
         progress(len(ops), len(ops), "Annulation terminée")
         log.info("Undo of batch %d: %d restored, %d failed", bid, result.restored, result.failed)
         return result
+
+    def _undo_metadata(self, o: Any) -> None:
+        row = self.db.get_metadata_backup(o.id)
+        if row is None:
+            raise FileOperationError("sauvegarde des métadonnées introuvable")
+        restore_metadata(o.dst, row["format"], bytes(row["backup"] or b""), row["backup_name"] or "",
+                         int(row["original_size"]), row["original_sha"], row["new_sha"])  # fmt: skip
+        st = os.stat(o.dst)
+        restored_sha = sha256_file(o.dst)
+        self.db.upsert_file(o.dst, restored_sha, st.st_size, st.st_mtime_ns)
+        if restored_sha != o.sha256 and o.sha256:  # EPUB: same content, new archive bytes
+            try:
+                self.db.save_metadata(restored_sha, read_metadata(o.dst), None, EXTRACTOR_VERSION)
+                self.db.clone_book(o.sha256, restored_sha)
+            except Exception as e:  # cache only
+                log.debug("Cache update after metadata restore failed: %s", e)
+        log.info("Metadata restored: %s", os.path.basename(o.dst))
 
     @staticmethod
     def _undo_move(original: str, current: str, size: int | None) -> None:

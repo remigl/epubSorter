@@ -6,18 +6,25 @@ import re
 
 from epub_librarian.config.settings import NamingSettings
 from epub_librarian.core.models import Classification
+from epub_librarian.metadata.authors import display_name
 from epub_librarian.metadata.series import format_series_number
 from epub_librarian.organizer.sanitize import sanitize_component, sanitize_filename
 
 _TOKEN = re.compile(r"\{(\w+)\}")
 
 
+def author_display(canonical: str, fmt: str = "first_last") -> str:
+    """ "Dostoïevski, Fiodor" -> "Fiodor Dostoïevski" (or unchanged with fmt="last_first")."""
+    return canonical if fmt == "last_first" else display_name(canonical)
+
+
 def author_label(authors: list[str], settings: NamingSettings, unknown: str) -> str:
     if not authors:
         return unknown
-    if len(authors) <= settings.max_authors:
-        return settings.authors_separator.join(authors)
-    return f"{authors[0]} et al."
+    names = [author_display(a, settings.author_format) for a in authors]
+    if len(names) <= settings.max_authors:
+        return settings.authors_separator.join(names)
+    return f"{names[0]} et al."
 
 
 def render(template: str, values: dict[str, str]) -> str:

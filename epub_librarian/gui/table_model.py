@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor
 from epub_librarian.classifier.taxonomy import Taxonomy
 from epub_librarian.core.models import ConfidenceLevel, Proposal, ProposalAction
 from epub_librarian.core.text import fold
+from epub_librarian.metadata.authors import display_name
 
 COLUMNS = ["", "État", "Fichier actuel", "Titre", "Auteur", "Genre", "Destination proposée", "Confiance"]
 COL_CHECK, COL_STATE, COL_FILE, COL_TITLE, COL_AUTHOR, COL_GENRE, COL_DEST, COL_CONF = range(8)
@@ -104,7 +105,7 @@ class ProposalTableModel(QAbstractTableModel):
             if col == COL_TITLE:
                 return (c.title if c else None) or "—"
             if col == COL_AUTHOR:
-                return ", ".join(c.authors) if c and c.authors else "—"
+                return " ; ".join(display_name(a) for a in c.authors) if c and c.authors else "—"
             if col == COL_GENRE:
                 return self._genre_label(p)
             if col == COL_DEST:

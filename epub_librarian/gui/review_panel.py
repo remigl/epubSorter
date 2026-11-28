@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from epub_librarian.classifier.taxonomy import Taxonomy
 from epub_librarian.core.models import Proposal
 from epub_librarian.formats import read_cover
+from epub_librarian.metadata.authors import canonical_author, display_name
 from epub_librarian.metadata.series import format_series_number
 
 FIELD_LABELS = {
@@ -68,7 +69,7 @@ class ReviewPanel(QFrame):
 
         self.title_edit = QLineEdit()
         self.authors_edit = QLineEdit()
-        self.authors_edit.setPlaceholderText("Nom, Prénom ; Nom, Prénom")
+        self.authors_edit.setPlaceholderText("Prénom Nom ; Prénom Nom")
         self.author_everywhere = QCheckBox("Utiliser ce nom pour tous les livres de cet auteur")
         self.author_everywhere.setChecked(True)
         self.author_everywhere.setToolTip(
@@ -186,7 +187,7 @@ class ReviewPanel(QFrame):
             self.notes_label.setText("")
             return
         self.title_edit.setText(c.title or "")
-        self.authors_edit.setText(" ; ".join(c.authors))
+        self.authors_edit.setText(" ; ".join(display_name(a) for a in c.authors))
         self.series_edit.setText(c.series or "")
         self.number_edit.setText(
             format_series_number(c.series_number, 1) if c.series_number is not None else ""
@@ -241,7 +242,7 @@ class ReviewPanel(QFrame):
             ov["title"] = title or None
         authors = [a.strip() for a in self.authors_edit.text().split(";") if a.strip()]
         renamed = False
-        if authors != c.authors:
+        if [canonical_author(a) or a for a in authors] != c.authors:
             if self.author_everywhere.isChecked() and len(authors) == 1 and len(c.authors) == 1:
                 self.author_renamed.emit(c.authors[0], authors[0])
                 renamed = True

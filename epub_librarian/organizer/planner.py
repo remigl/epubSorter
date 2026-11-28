@@ -17,7 +17,7 @@ from epub_librarian.core.models import (
     Proposal,
     ProposalAction,
 )
-from epub_librarian.organizer.naming import build_filename, folder_name
+from epub_librarian.organizer.naming import author_display, build_filename, folder_name
 from epub_librarian.organizer.sanitize import sanitize_filename
 
 
@@ -86,7 +86,11 @@ class Planner:
             # Types without genres (Poésie, Théâtre, BD, Manga...) act as the "genre" level.
             parts.append(type_folder)
         if org.group_by_author:
-            parts.append(cls.authors[0] if cls.authors else org.unknown_author)
+            parts.append(
+                author_display(cls.authors[0], self.config.naming.author_format)
+                if cls.authors
+                else org.unknown_author
+            )
         if org.group_by_series and cls.series:
             parts.append(cls.series)
         parts = parts[: org.max_depth]

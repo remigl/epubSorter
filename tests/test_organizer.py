@@ -49,7 +49,7 @@ def test_render_drops_empty_tokens():
     assert render("{author} - {series} - {series_number} - {title}", {"author": "A", "title": "T"}) == "A - T"
 
 
-def test_default_names():
+def test_default_names_title_only():
     n = NamingSettings()
     c = Classification(
         title="La Communauté de l'Anneau",
@@ -57,24 +57,25 @@ def test_default_names():
         series="Le Seigneur des Anneaux",
         series_number=1,
     )
+    assert build_filename(c, n, "?") == "La Communauté de l'Anneau.epub"
+    assert build_filename(c, n, "?", ext=".pdf") == "La Communauté de l'Anneau.pdf"
+    assert build_filename(Classification(title="Dune", authors=["Herbert, Frank"]), n, "?") == "Dune.epub"
+
+
+def test_custom_templates_and_author_format():
+    n = NamingSettings(template="{author} - {title}", series_template="{series_number} - {title}")
     assert (
-        build_filename(c, n, "?")
-        == "Tolkien, J.R.R. - Le Seigneur des Anneaux - 01 - La Communauté de l'Anneau.epub"
+        build_filename(Classification(title="Dune", authors=["Herbert, Frank"]), n, "?")
+        == "Frank Herbert - Dune.epub"
     )
-    assert build_filename(c, n, "?", in_series_folder=True) == "01 - La Communauté de l'Anneau.epub"
+    c = Classification(title="Les Deux Tours", authors=["Tolkien, J.R.R."], series="LOTR", series_number=2)
+    assert build_filename(c, n, "?") == "02 - Les Deux Tours.epub"
+    many = Classification(title="Good Omens", authors=["Pratchett, Terry", "Gaiman, Neil", "X, Y"])
+    assert build_filename(many, n, "?") == "Terry Pratchett et al. - Good Omens.epub"
+    n.author_format = "last_first"
     assert (
         build_filename(Classification(title="Dune", authors=["Herbert, Frank"]), n, "?")
         == "Herbert, Frank - Dune.epub"
-    )
-    many = Classification(title="Good Omens", authors=["Pratchett, Terry", "Gaiman, Neil", "X, Y"])
-    assert build_filename(many, n, "?") == "Pratchett, Terry et al. - Good Omens.epub"
-
-
-def test_custom_template():
-    n = NamingSettings(template="{title} ({author})")
-    assert (
-        build_filename(Classification(title="Dune", authors=["Herbert, Frank"]), n, "?")
-        == "Dune (Herbert, Frank).epub"
     )
 
 
@@ -116,7 +117,7 @@ def test_plan_levels_and_folders(tmp_path):
     plan = _plan(tmp_path, books, cls)
     a, b, c = plan.proposals
     assert a.level == ConfidenceLevel.HIGH and a.selected
-    assert a.folder_parts == ["Science-Fiction", "Herbert, Frank"]  # Genre / Auteur / fichier
+    assert a.folder_parts == ["Science-Fiction", "Frank Herbert"]  # Genre / Auteur / fichier
     assert b.level == ConfidenceLevel.REVIEW and not b.selected
     assert c.level == ConfidenceLevel.LOW and c.action == ProposalAction.UNSORTED and not c.selected
     assert c.destination_path.endswith(os.path.join("A Trier", "c.epub"))
@@ -130,8 +131,8 @@ def test_max_depth_and_series_folder(tmp_path):
     books = [_book(tmp_path, "a.epub", "h1")]
     plan = _plan(tmp_path, books, {"h1": _cls(series="Dune", series_number=1)}, cfg=cfg)
     p = plan.proposals[0]
-    assert p.folder_parts == ["Fiction", "Science-Fiction", "Herbert, Frank", "Dune"]
-    assert p.filename == "01 - Dune.epub"
+    assert p.folder_parts == ["Fiction", "Science-Fiction", "Frank Herbert", "Dune"]
+    assert p.filename == "Dune.epub"
     cfg.organization.max_depth = 2
     p = _plan(tmp_path, books, {"h1": _cls(series="Dune", series_number=1)}, cfg=cfg).proposals[0]
     assert p.folder_parts == ["Fiction", "Science-Fiction"]
@@ -141,24 +142,24 @@ def test_uncertain_series_number_not_used(tmp_path):
     books = [_book(tmp_path, "a.epub", "h1")]
     c = _cls(series="Dune", series_number=1, confidences={"series": 0.95, "series_number": 0.5})
     p = _plan(tmp_path, books, {"h1": c}).proposals[0]
-    assert p.filename == "Herbert, Frank - Dune.epub"  # "Dune - Dune" collapsed, no number
+    assert p.filename == "Dune.epub"
     assert any("incertain" in n for n in p.notes)
 
 
 def test_collisions_get_suffix_and_existing_files_are_never_targets(tmp_path):
     books = [_book(tmp_path, "a.epub", "h1"), _book(tmp_path, "b.epub", "h2")]
-    existing = tmp_path / "lib" / "Science-Fiction" / "Herbert, Frank" / "Herbert, Frank - Dune.epub"
+    existing = tmp_path / "lib" / "Science-Fiction" / "Frank Herbert" / "Dune.epub"
     existing.parent.mkdir(parents=True)
     existing.write_bytes(b"another book")
     plan = _plan(tmp_path, books, {"h1": _cls(), "h2": _cls()})
     dests = [p.destination_path for p in plan.proposals]
     assert len(set(dests)) == 2 and str(existing) not in dests
-    assert dests[0].endswith("Herbert, Frank - Dune (2).epub")
+    assert dests[0].endswith("Dune (2).epub")
 
 
 def test_identical_file_already_in_library(tmp_path):
     books = [_book(tmp_path, "a.epub", "h1")]
-    existing = tmp_path / "lib" / "Science-Fiction" / "Herbert, Frank" / "Herbert, Frank - Dune.epub"
+    existing = tmp_path / "lib" / "Science-Fiction" / "Frank Herbert" / "Dune.epub"
     existing.parent.mkdir(parents=True)
     existing.write_bytes(open(books[0].path, "rb").read())
     import hashlib
@@ -169,9 +170,9 @@ def test_identical_file_already_in_library(tmp_path):
 
 
 def test_already_in_place(tmp_path):
-    lib = tmp_path / "lib" / "Science-Fiction" / "Herbert, Frank"
+    lib = tmp_path / "lib" / "Science-Fiction" / "Frank Herbert"
     lib.mkdir(parents=True)
-    f = lib / "Herbert, Frank - Dune.epub"
+    f = lib / "Dune.epub"
     f.write_bytes(b"x")
     b = BookFile(str(f), "h1", 1, f.stat().st_mtime_ns, EpubMetadata())
     p = (
@@ -231,7 +232,7 @@ def test_types_without_genres_are_the_first_level(tmp_path):
     p = _plan(
         tmp_path, books, {"h1": _cls(book_type="poetry", genre=None, authors=["Baudelaire, Charles"])}
     ).proposals[0]
-    assert p.folder_parts == ["Poésie", "Baudelaire, Charles"]
+    assert p.folder_parts == ["Poésie", "Charles Baudelaire"]
 
 
 def test_old_config_files_switch_to_genre_author():

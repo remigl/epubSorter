@@ -77,7 +77,7 @@ def test_library_folders_are_unified(tmp_path, smart_llm):
     current = plan.proposals[0].classification.authors[0]
     assert svc.rename_author(current, "Fédor Dostoïevski") == 4
     plan = svc.build_plan(svc.last_analysis, str(tmp_path / "lib"), str(tmp_path / "src"))
-    assert {p.folder_parts[-1] for p in plan.proposals} == {"Dostoïevski, Fédor"}
+    assert {p.folder_parts[-1] for p in plan.proposals} == {"Fédor Dostoïevski"}
 
     cfg.organization.unify_authors = False
     plan = svc.build_plan(svc.last_analysis, str(tmp_path / "lib"), str(tmp_path / "src"))

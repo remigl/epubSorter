@@ -8,14 +8,15 @@ EPUB Librarian prend un dossier rempli d'EPUB et de PDF mal nommés (`978…epub
 ```text
 D:\Bibliotheque\
 ├── Fantasy\
-│   └── Tolkien, J.R.R\
-│       ├── Tolkien, J.R.R. - Le Seigneur des Anneaux - 01 - La Communauté de l'Anneau.epub
-│       └── Tolkien, J.R.R. - Le Seigneur des Anneaux - 02 - Les Deux Tours.epub
+│   └── J.R.R. Tolkien\
+│       ├── La Communauté de l'Anneau.epub
+│       └── Les Deux Tours.epub
 ├── Science-Fiction\
-│   └── Asimov, Isaac\
-│       └── Asimov, Isaac - Fondation - 01 - Fondation.epub
+│   └── Isaac Asimov\
+│       └── Fondation.epub
 ├── Littérature générale\
-│   └── Dostoïevski, Fiodor\     ← aussi les livres signés « Fyodor Dostoevsky », « Dostojewski »…
+│   └── Fiodor Dostoïevski\     ← aussi les livres signés « Fyodor Dostoevsky », « Dostojewski »…
+│       └── Crime et Châtiment.pdf
 ├── Histoire\
 ├── Doublons\        ← copies en double (jamais supprimées)
 └── A Trier\         ← livres que le programme n'a pas su identifier avec assez de confiance
@@ -25,6 +26,23 @@ Rien n'est déplacé avant votre validation, rien n'est jamais supprimé ni écr
 peut être annulée.
 
 ---
+
+## Métadonnées corrigées dans les fichiers
+
+Au moment d'appliquer, chaque livre rangé reçoit des métadonnées propres : titre, auteur(s) « Prénom Nom » (avec la
+forme de tri « Nom, Prénom » pour les liseuses), série et numéro (si fiables), langue manquante, genre ajouté aux
+sujets, ISBN manquant. Les livres « A Trier », les doublons et les fichiers déjà corrects ne sont pas touchés.
+L'aperçu indique pour chaque livre ce qui sera corrigé.
+
+- **EPUB** : seule la fiche de métadonnées (OPF) est remplacée ; l'archive est reconstruite dans un fichier
+  temporaire, chaque chapitre, image et police est vérifié identique (CRC), puis le fichier est remplacé
+  atomiquement. EPUB protégés par DRM : non modifiés.
+- **PDF** : mise à jour *incrémentale* (Info + XMP ajoutés à la fin du fichier) : les octets d'origine ne sont
+  jamais modifiés. PDF chiffrés ou signés numériquement : non modifiés.
+- **Annulation** : « Annuler la dernière organisation » remet aussi les métadonnées d'origine — PDF identique à
+  l'octet près ; EPUB avec sa fiche OPF d'origine et un contenu identique (seule la compression ZIP peut différer).
+- Le cache est conservé : un fichier corrigé n'est pas réanalysé par le LLM.
+- Désactivable : *Réglages → Sécurité* (`metadata.write_on_apply`) ou `organize --no-metadata`.
 
 ## Un auteur = un dossier
 
@@ -43,6 +61,7 @@ votre bibliothèque**. Les personnes différentes qui partagent un nom restent s
 ## PDF
 
 Les PDF sont rangés dans la même arborescence que les EPUB, avec le même nommage (l'extension `.pdf` est conservée).
+Un livre présent en EPUB et en PDF donne deux fichiers de même nom dans le dossier de l'auteur.
 
 - Lecture en lecture seule via `pypdf` : titre, auteur, mots-clés, langue, signets (table des matières), nombre de
   pages, texte des premières pages (ISBN, langue) et de pages réparties dans le document pour les niveaux 2 et 3.
@@ -301,9 +320,10 @@ organization:
   unsorted_folder: A Trier
   duplicates_folder: Doublons
 naming:
-  template: "{author} - {title}"
-  series_template: "{author} - {series} - {series_number} - {title}"
-  series_folder_template: "{series_number} - {title}"
+  template: "{title}"            # nom du fichier = titre seul (ex. "{series_number} - {title}" possible)
+  series_template: "{title}"
+  series_folder_template: "{title}"
+  author_format: first_last      # "Fiodor Dostoïevski" ; last_first = "Dostoïevski, Fiodor"
   number_padding: 2
   max_filename_length: 150
   max_path_length: 240
@@ -327,6 +347,9 @@ llm:
   concurrency: 1
   structured_output: schema    # schema | json | off
   allow_lan: false
+metadata:
+  write_on_apply: true         # corrige les métadonnées des livres rangés (annulable)
+  add_genre_subject: true
 safety:
   never_delete: true           # imposé, non désactivable
   require_confirmation: true

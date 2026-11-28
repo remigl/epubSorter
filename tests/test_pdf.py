@@ -106,7 +106,7 @@ def test_pdf_keeps_its_extension_and_cross_format_duplicates(tmp_path, smart_llm
     svc = LibraryService(cfg, Database(tmp_path / "x.sqlite3"), smart_llm)
     plan = svc.preview(str(tmp_path / "src"), str(tmp_path / "lib"))
     dests = sorted(os.path.basename(p.destination_path) for p in plan.proposals)
-    assert dests == ["Herbert, Frank - Dune - 01 - Dune.epub", "Herbert, Frank - Dune - 01 - Dune.pdf"]
+    assert dests == ["Dune.epub", "Dune.pdf"]
     assert len(plan.duplicates) == 1 and plan.duplicates[0].kind == "format"
     assert all(p.action.value == "move" for p in plan.proposals)  # both kept by default
     for p in plan.proposals:

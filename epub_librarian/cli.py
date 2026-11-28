@@ -51,6 +51,8 @@ def _build_service(args: argparse.Namespace) -> LibraryService:
         cfg.llm.provider = "none"
     if getattr(args, "copy", False):
         cfg.organization.mode = "copy"
+    if getattr(args, "no_metadata", False):
+        cfg.metadata.write_on_apply = False
     if getattr(args, "formats", None):
         cfg.library.formats = [f.strip().lower() for f in args.formats.split(",")]
         cfg.validate()
@@ -202,7 +204,8 @@ def cmd_organize(args: argparse.Namespace) -> int:
             return 1
     res = svc.apply_plan(plan, todo, _progress_printer(not args.quiet))
     print(
-        f"Lot {res.batch_id} : {res.done} réussi(s), {res.failed} échec(s). Annulation possible : epub-librarian undo"
+        f"Lot {res.batch_id} : {res.done} réussi(s), {res.failed} échec(s), {res.metadata_written} fichier(s) aux "
+        "métadonnées corrigées. Annulation possible : epub-librarian undo"
     )
     for path, err in res.errors:
         print(f"ÉCHEC {path}: {err}")
@@ -427,6 +430,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     s.add_argument("--min-confidence", type=float)
     s.add_argument("--copy", action="store_true", help="copier au lieu de déplacer")
+    s.add_argument("--no-metadata", action="store_true", help="ne pas corriger les métadonnées des fichiers")
     s.add_argument("--yes", "-y", action="store_true", help="ne pas demander de confirmation")
     s.set_defaults(func=cmd_organize)
 

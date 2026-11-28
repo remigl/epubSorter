@@ -17,7 +17,7 @@ from epub_librarian.core.paths import default_config_path
 log = get_logger("config")
 
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 
 
 @dataclass
@@ -49,10 +49,14 @@ class OrganizationSettings:
 
 @dataclass
 class NamingSettings:
-    template: str = "{author} - {title}"
-    series_template: str = "{author} - {series} - {series_number} - {title}"
+    # File name = title only (the author is already the folder). Tokens: {title} {author}
+    # {series} {series_number} {subtitle} {language} — e.g. "{series_number} - {title}".
+    template: str = "{title}"
+    series_template: str = "{title}"
     # used when the file already sits in a series folder (needs max_depth large enough)
-    series_folder_template: str = "{series_number} - {title}"
+    series_folder_template: str = "{title}"
+    # "first_last": "Fiodor Dostoïevski" · "last_first": "Dostoïevski, Fiodor"
+    author_format: str = "first_last"
     number_padding: int = 2
     max_authors: int = 2
     authors_separator: str = " & "
@@ -106,6 +110,14 @@ class DuplicateSettings:
 
 
 @dataclass
+class MetadataSettings:
+    # Write the corrected metadata (title, authors, series, language, genre, ISBN) into the
+    # files that are organised. Reversible: the undo restores the original metadata.
+    write_on_apply: bool = True
+    add_genre_subject: bool = True  # adds the genre (e.g. "Science-Fiction") to the subjects / keywords
+
+
+@dataclass
 class SafetySettings:
     never_delete: bool = True  # enforced: cannot be disabled
     require_confirmation: bool = True
@@ -138,6 +150,7 @@ class AppConfig:
     analysis: AnalysisSettings = field(default_factory=AnalysisSettings)
     llm: LLMSettings = field(default_factory=LLMSettings)
     duplicates: DuplicateSettings = field(default_factory=DuplicateSettings)
+    metadata: MetadataSettings = field(default_factory=MetadataSettings)
     safety: SafetySettings = field(default_factory=SafetySettings)
     ui: UISettings = field(default_factory=UISettings)
     database: DatabaseSettings = field(default_factory=DatabaseSettings)
@@ -160,7 +173,17 @@ class AppConfig:
             o = cfg.organization
             if o.group_by_type and o.max_depth == 3:
                 o.group_by_type, o.group_by_series, o.max_depth = False, False, 2
-            cfg.config_version = CONFIG_VERSION
+        version = int(data.get("config_version", 1) or 1)
+        if version < 3:
+            # v1/v2 default names were "Author - Series - 01 - Title": now title only, "First Last".
+            n = cfg.naming
+            if n.template == "{author} - {title}":
+                n.template = "{title}"
+            if n.series_template == "{author} - {series} - {series_number} - {title}":
+                n.series_template = "{title}"
+            if n.series_folder_template == "{series_number} - {title}":
+                n.series_folder_template = "{title}"
+        cfg.config_version = CONFIG_VERSION
         cfg.validate()
         return cfg
 
@@ -185,6 +208,8 @@ class AppConfig:
         n.max_filename_length = max(40, min(int(n.max_filename_length), 240))
         n.max_path_length = max(0, int(n.max_path_length))
         n.max_authors = max(1, int(n.max_authors))
+        if n.author_format not in ("first_last", "last_first"):
+            n.author_format = "first_last"
         self.llm.temperature = _clamp(self.llm.temperature, 0.0, 2.0)
         self.llm.concurrency = max(1, min(int(self.llm.concurrency), 16))
         self.llm.max_retries = max(0, min(int(self.llm.max_retries), 5))

@@ -86,11 +86,11 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
     row = w.model.row_of(str(src / "Karamazov.epub"))
     w.table.setCurrentIndex(w.proxy.mapFromSource(w.model.index(row, 3)))
     assert w.review.author_everywhere.isChecked()
-    w.review.authors_edit.setText("Dostoïevski, Fédor")
+    w.review.authors_edit.setText("Fédor Dostoïevski")
     w.review.submit()
     for name in ("Karamazov.epub", "Crime et Châtiment.epub"):
         q = w.model.proposal(w.model.row_of(str(src / name)))
-        assert q.folder_parts[-1] == "Dostoïevski, Fédor"
+        assert q.folder_parts[-1] == "Fédor Dostoïevski"
 
     # keyboard-like actions
     w.validate_current()

@@ -557,6 +557,8 @@ class MainWindow(QMainWindow):
         details += (
             f"\n• dont {unsorted} vers « {self.config.organization.unsorted_folder} »" if unsorted else ""
         )
+        if self.config.metadata.write_on_apply:
+            details += "\n• les métadonnées des livres rangés seront corrigées (titre, auteur, série, genre)"
         if self.config.safety.require_confirmation:
             answer = QMessageBox.question(
                 self, "Confirmer",
@@ -578,6 +580,10 @@ class MainWindow(QMainWindow):
     def _apply_done(self, res: Any) -> None:
         self._refresh_history()
         text = f"{res.done} fichier(s) organisé(s)."
+        if res.metadata_written:
+            text += f"\n{res.metadata_written} fichier(s) avec métadonnées corrigées."
+        if res.metadata_failed:
+            text += f"\n{res.metadata_failed} métadonnée(s) non écrite(s) (fichiers laissés intacts, voir le Journal)."
         if res.failed:
             text += f"\n{res.failed} échec(s) — ces fichiers n'ont pas été touchés :\n" + "\n".join(
                 f"• {os.path.basename(p)} : {e}" for p, e in res.errors[:10]

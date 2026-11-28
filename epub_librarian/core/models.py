@@ -207,6 +207,8 @@ class ApplyResult:
     done: int = 0
     failed: int = 0
     skipped: int = 0
+    metadata_written: int = 0
+    metadata_failed: int = 0
     errors: list[tuple[str, str]] = field(default_factory=list)
 
 

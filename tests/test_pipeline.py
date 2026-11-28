@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import zipfile
 
 import pytest
 from conftest import smart_responder
@@ -15,6 +16,7 @@ from epub_librarian.database.db import Database
 from epub_librarian.demo import make_demo_library
 from epub_librarian.filesystem.hashing import sha256_file
 from epub_librarian.filesystem.journal import read_journal
+from epub_librarian.formats import read_metadata
 from epub_librarian.llm.mock import MockProvider, UnavailableProvider
 
 
@@ -25,6 +27,24 @@ def _snapshot(root):
             p = os.path.join(d, f)
             if ".epub-librarian" not in p:
                 out[os.path.relpath(p, root)] = sha256_file(p)
+    return out
+
+
+def _content(root, with_opf=True):
+    """What a reader sees: EPUB = every entry's CRC (optionally without the OPF), other files = bytes."""
+    out = {}
+    for d, _, files in os.walk(root):
+        for f in files:
+            p = os.path.join(d, f)
+            if ".epub-librarian" in p:
+                continue
+            key = os.path.relpath(p, root)
+            try:
+                with zipfile.ZipFile(p) as z:
+                    out[key] = tuple(sorted((i.filename, i.CRC) for i in z.infolist()
+                                            if with_opf or not i.filename.endswith(".opf")))  # fmt: skip
+            except zipfile.BadZipFile:
+                out[key] = sha256_file(p)
     return out
 
 
@@ -44,6 +64,8 @@ def service(tmp_path):
 def test_full_cycle_never_loses_a_book(library, service):
     src, dst = library
     before = _snapshot(src)
+    content_before = _content(src)
+    epub_before = sorted(str(v) for k, v in _content(src, with_opf=False).items() if k.endswith(".epub"))
     plan = service.preview(str(src), str(dst))
     stats = plan.stats()
     assert stats["total"] == 26 and stats["errors"] == 2
@@ -54,15 +76,15 @@ def test_full_cycle_never_loses_a_book(library, service):
     assert p.destination_path.endswith(
         os.path.join(
             "Fantasy",
-            "Tolkien, J.R.R",
-            "Tolkien, J.R.R. - Le Seigneur des Anneaux - 01 - La Communauté de l'Anneau.epub",
+            "J.R.R. Tolkien",
+            "La Communauté de l'Anneau.epub",
         )
     )
-    assert by_name["9782070360536.epub"].folder_parts == ["Science-Fiction", "Asimov, Isaac"]
+    assert by_name["9782070360536.epub"].folder_parts == ["Science-Fiction", "Isaac Asimov"]
     assert by_name["Fondation (copie).epub"].action == ProposalAction.DUPLICATE
     # "Fiodor Dostoïevski" and "Fyodor Dostoevsky": one author folder
     assert by_name["Crime et Châtiment.epub"].folder_parts == by_name["Karamazov.epub"].folder_parts
-    assert by_name["Karamazov.epub"].folder_parts == ["Littérature générale", "Dostoïevski, Fiodor"]
+    assert by_name["Karamazov.epub"].folder_parts == ["Littérature générale", "Fiodor Dostoïevski"]
     assert by_name["corrompu.epub"].action == ProposalAction.SKIP
     assert by_name["sans_titre.epub"].action == ProposalAction.UNSORTED
 
@@ -75,15 +97,40 @@ def test_full_cycle_never_loses_a_book(library, service):
     res = service.apply_plan(plan)
     assert res.failed == 0 and res.done == len(plan.selected_changes())
 
-    after = {**_snapshot(src), **{f"LIB/{k}": v for k, v in _snapshot(dst).items()}}
-    assert sorted(before.values()) == sorted(after.values())  # same set of books, byte for byte
+    # Same books: EPUB content identical (only the OPF metadata changed), PDF = original + appended update.
+    epub_after = sorted(
+        str(v)
+        for k, v in {**_content(src, False), **{f"L/{k}": v for k, v in _content(dst, False).items()}}.items()
+        if k.endswith(".epub")
+    )
+    assert epub_before == epub_after
+    pdfs_after = [p for p in dst.rglob("*.pdf")] + [p for p in src.rglob("*.pdf")]
+    assert len(pdfs_after) == len([k for k in before if k.endswith(".pdf")])
+    assert res.metadata_written >= 10
+    tolkien = next(dst.rglob("La Communauté de l'Anneau.epub"))
+    m = read_metadata(str(tolkien))
+    assert m.title == "La Communauté de l'Anneau" and m.authors == ["J.R.R. Tolkien"]
+    assert m.series == "Le Seigneur des Anneaux" and m.series_index == 1.0 and "Fantasy" in m.subjects
+    dosto = next(dst.rglob("Les Frères Karamazov.epub"))
+    assert read_metadata(str(dosto)).authors == ["Fiodor Dostoïevski"]  # unified spelling written
+    monte = next(dst.rglob("Le Comte de Monte-Cristo.pdf"))
+    assert read_metadata(str(monte)).authors == ["Alexandre Dumas"]
     assert (dst / "Doublons").exists() and (dst / "A Trier").exists()
     journal = dst / ".epub-librarian" / "journal" / f"batch-{res.batch_id:05d}.jsonl"
-    assert sum(1 for r in read_journal(str(journal)) if r.get("status") == "done") == res.done
+    records = read_journal(str(journal))
+    assert sum(1 for r in records if r.get("status") == "done" and r.get("op") != "metadata") == res.done
+    assert (
+        sum(1 for r in records if r.get("op") == "metadata" and r.get("backup_b64") is not None)
+        == res.metadata_written
+    )
 
     undo = service.undo()
     assert undo.failed == 0 and undo.restored == res.done
-    assert _snapshot(src) == before
+    # PDF byte for byte; EPUB: every entry identical, OPF included (original metadata back)
+    assert _content(src) == content_before
+    assert {k: v for k, v in _snapshot(src).items() if not k.endswith(".epub")} == {
+        k: v for k, v in before.items() if not k.endswith(".epub")
+    }
     assert not [f for f in _snapshot(dst)]  # library folders emptied and removed
     assert service.history()[0]["kind"] == "undo"
 
@@ -145,7 +192,7 @@ def test_undo_refuses_modified_file(library, service):
     with open(moved.dst, "ab") as fh:
         fh.write(b"modified by the user")
     undo = service.undo()
-    assert undo.failed == 1 and os.path.exists(moved.dst)
+    assert undo.failed >= 1 and os.path.exists(moved.dst)
 
 
 def test_copy_mode_and_undo(library, tmp_path):
