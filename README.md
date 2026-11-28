@@ -106,7 +106,7 @@ mais un modèle local améliore nettement le classement des livres mal nommés.
 3. Dans **Réglages → Modèle local** : fournisseur *Ollama*, cliquez sur *Rafraîchir la liste*, choisissez le modèle,
    puis *Tester la connexion*. Adresse par défaut : `http://127.0.0.1:11434`.
 
-En ligne de commande : `epub-librarian llm check --provider ollama --model qwen2.5:7b`.
+En ligne de commande : `epub-librarian llm diagnose --provider ollama --model qwen2.5:7b`.
 
 ### llama.cpp
 
@@ -132,7 +132,21 @@ Chargez un modèle, démarrez le serveur local (onglet *Developer*), fournisseur
 | Délai max. | 180 s | Au-delà, le livre est classé sur ses métadonnées |
 
 Si le serveur ne répond pas (3 échecs de suite), le LLM est désactivé pour la session et l'analyse continue avec les
-métadonnées : rien ne bloque.
+métadonnées : rien ne bloque. Ces livres seront réanalysés avec le LLM au lancement suivant.
+
+### Dépannage : « HTTP 500 … connection was forcibly closed »
+
+Ce message vient d'Ollama : le processus qui exécute le modèle s'est arrêté (pilote GPU, mémoire vidéo, carte mal
+prise en charge) ou le modèle n'a pas supporté la contrainte JSON. L'app relance automatiquement la requête deux fois,
+puis passe aux métadonnées. Pour trouver la cause :
+
+- **Réglages → Modèle local → Diagnostic complet…**, ou en ligne de commande `epub-librarian llm diagnose` ;
+- le diagnostic teste : serveur, modèle, réponse simple sans JSON, mode JSON, schéma strict, prompt long ;
+  il affiche les lignes utiles du journal Ollama (`%LOCALAPPDATA%\Ollama\server.log`) et recommande un réglage ;
+- **plante même sans JSON** → problème GPU/moteur : `ollama run <modèle> "bonjour"`, pilote graphique à jour,
+  modèle plus petit (`qwen2.5:3b`), ou LM Studio (moteur Vulkan) ;
+- **plante seulement avec le schéma** → *Sortie structurée : JSON simple* (le diagnostic peut l'appliquer) ;
+- **plante seulement sur les longs prompts** → réduire la taille des extraits ou fixer le contexte à 4096.
 
 ---
 
@@ -185,7 +199,7 @@ epub-librarian undo                                               # annule la de
 epub-librarian history
 epub-librarian duplicates "D:\Livres"
 epub-librarian config show | path | init | set confidence.automatic 0.92
-epub-librarian llm models | check
+epub-librarian llm models | diagnose [--apply]
 ```
 
 Options globales : `--provider ollama|llamacpp|lmstudio|none`, `--model`, `--no-llm`, `--config`, `--db`,
@@ -275,6 +289,7 @@ llm:
   temperature: 0.1
   context: 0                   # 0 = automatique
   concurrency: 1
+  structured_output: schema    # schema | json | off
   allow_lan: false
 safety:
   never_delete: true           # imposé, non désactivable

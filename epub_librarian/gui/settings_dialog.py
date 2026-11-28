@@ -94,6 +94,16 @@ class SettingsDialog(QDialog):
         refresh.clicked.connect(self._refresh_models)
         test = QPushButton("Tester la connexion")
         test.clicked.connect(self._test)
+        diag = QPushButton("Diagnostic complet…")
+        diag.setToolTip(
+            "Identifie un plantage du GPU / du moteur ou un problème de sortie JSON, et recommande les réglages"
+        )
+        diag.clicked.connect(self._diagnose)
+        self.structured = QComboBox()
+        for key, label in (("schema", "Schéma JSON strict (recommandé)"), ("json", "JSON simple"),
+                           ("off", "Désactivée (texte réparé)")):  # fmt: skip
+            self.structured.addItem(label, key)
+        self.structured.setCurrentIndex(max(0, self.structured.findData(c.structured_output)))
         mrow = QHBoxLayout()
         mrow.addWidget(self.model, 1)
         mrow.addWidget(refresh)
@@ -112,8 +122,13 @@ class SettingsDialog(QDialog):
         f.addRow("Délai max. (s) :", self.timeout)
         f.addRow("Requêtes simultanées :", self.concurrency)
         f.addRow("Nouvelles tentatives :", self.retries)
+        f.addRow("Sortie structurée :", self.structured)
         f.addRow("", self.allow_lan)
-        f.addRow("", test)
+        buttons = QHBoxLayout()
+        buttons.addWidget(test)
+        buttons.addWidget(diag)
+        buttons.addStretch(1)
+        f.addRow("", buttons)
         note = QLabel(
             "Aucun livre ni aucune métadonnée ne quitte cet ordinateur : seules les adresses locales sont acceptées."
         )
@@ -241,6 +256,7 @@ class SettingsDialog(QDialog):
         cfg.llm.model = self.model.currentText().strip()
         cfg.llm.timeout = 20
         cfg.llm.allow_lan = self.allow_lan.isChecked()
+        cfg.llm.structured_output = self.structured.currentData()
         return cfg
 
     def _refresh_models(self) -> None:
@@ -262,6 +278,17 @@ class SettingsDialog(QDialog):
         self.model.clear()
         self.model.addItems(models)
         self.model.setCurrentText(current if current in models or not models else models[0])
+
+    def _diagnose(self) -> None:
+        from epub_librarian.classifier.taxonomy import Taxonomy
+        from epub_librarian.gui.diagnostic_dialog import DiagnosticDialog
+
+        cfg = self._current_llm_config()
+        cfg.llm.timeout = max(self.timeout.value(), 120)
+        cfg.llm.structured_output = self.structured.currentData()
+        dlg = DiagnosticDialog(cfg.llm, Taxonomy.from_config(cfg.taxonomy), self)
+        if dlg.exec() and dlg.recommended:
+            self.structured.setCurrentIndex(max(0, self.structured.findData(dlg.recommended)))
 
     def _test(self) -> None:
         provider = create_provider(self._current_llm_config().llm)
@@ -293,6 +320,7 @@ class SettingsDialog(QDialog):
         c.llm.concurrency = self.concurrency.value()
         c.llm.max_retries = self.retries.value()
         c.llm.allow_lan = self.allow_lan.isChecked()
+        c.llm.structured_output = self.structured.currentData()
         o = c.organization
         o.max_depth = self.max_depth.value()
         o.group_by_type, o.group_by_genre = self.g_type.isChecked(), self.g_genre.isChecked()

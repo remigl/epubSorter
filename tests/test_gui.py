@@ -112,3 +112,27 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
 
     w._toggle_theme()
     w.close()
+
+
+def test_diagnostic_dialog(qapp, monkeypatch):
+    from epub_librarian.classifier.taxonomy import Taxonomy
+    from epub_librarian.config.settings import LLMSettings
+    from epub_librarian.gui import diagnostic_dialog
+    from epub_librarian.llm.diagnose import Check, DiagnosticReport
+
+    def fake(settings, taxonomy, progress=None):
+        progress(1, 6, "✓ Serveur local joignable")
+        return DiagnosticReport(
+            checks=[Check("Serveur local joignable", True, "ok")], recommended_structured="json"
+        )
+
+    monkeypatch.setattr(diagnostic_dialog, "diagnose", fake)
+    dlg = diagnostic_dialog.DiagnosticDialog(LLMSettings(), Taxonomy())
+    t0 = time.monotonic()
+    while dlg.runner.busy and time.monotonic() - t0 < 10:
+        qapp.processEvents()
+        time.sleep(0.01)
+    qapp.processEvents()
+    assert dlg.recommended == "json" and dlg.btn_apply.isEnabled()
+    assert "Serveur local joignable" in dlg.text.toPlainText()
+    dlg.reject()

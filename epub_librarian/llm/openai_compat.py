@@ -18,14 +18,30 @@ class OpenAICompatibleProvider(LocalLLMProvider):
     default_url = "http://127.0.0.1:8080"
 
     def __init__(
-        self, model: str = "", options: LLMOptions | None = None, base_url: str = "", allow_lan: bool = False
+        self,
+        model: str = "",
+        options: LLMOptions | None = None,
+        base_url: str = "",
+        allow_lan: bool = False,
+        structured: str = "schema",
     ):
         super().__init__(model, options)
         self.base_url = (base_url or self.default_url).rstrip("/")
         if self.base_url.endswith("/v1"):
             self.base_url = self.base_url[:-3]
         self.allow_lan = allow_lan
-        self._format_mode = "json_schema"  # -> "json_object" -> "none"
+        self.structured = structured
+
+    @property
+    def structured(self) -> str:
+        return {"json_schema": "schema", "json_object": "json", "none": "off"}[self._format_mode]
+
+    @structured.setter
+    def structured(self, value: str) -> None:
+        # "schema" -> json_schema, "json" -> json_object, "off" -> no response_format
+        self._format_mode = {"schema": "json_schema", "json": "json_object", "off": "none"}.get(
+            value, "json_schema"
+        )
 
     def endpoint(self) -> str:
         return self.base_url

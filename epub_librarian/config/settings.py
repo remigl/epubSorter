@@ -86,6 +86,8 @@ class LLMSettings:
     timeout: float = 180.0
     concurrency: int = 1
     max_retries: int = 1
+    # "schema": strict JSON schema (best) · "json": any JSON object · "off": free text, repaired afterwards.
+    structured_output: str = "schema"
     allow_lan: bool = False  # allow a server on the local network (192.168.x.x...). Internet: never.
 
 
@@ -170,6 +172,8 @@ class AppConfig:
         self.llm.temperature = _clamp(self.llm.temperature, 0.0, 2.0)
         self.llm.concurrency = max(1, min(int(self.llm.concurrency), 16))
         self.llm.max_retries = max(0, min(int(self.llm.max_retries), 5))
+        if self.llm.structured_output not in ("schema", "json", "off"):
+            self.llm.structured_output = "schema"
         self.analysis.llm_trust = _clamp(self.analysis.llm_trust, 0.1, 1.0)
         # Non negotiable safety rule.
         self.safety.never_delete = True

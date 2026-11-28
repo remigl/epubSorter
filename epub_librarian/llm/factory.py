@@ -22,7 +22,11 @@ def create_provider(settings: LLMSettings) -> LocalLLMProvider | None:
         raise ValueError(f"Fournisseur LLM inconnu : {settings.provider}")
     opts = LLMOptions(temperature=settings.temperature, context=settings.context, timeout=settings.timeout)
     return entry[1](
-        model=settings.model, options=opts, base_url=settings.base_url, allow_lan=settings.allow_lan
+        model=settings.model,
+        options=opts,
+        base_url=settings.base_url,
+        allow_lan=settings.allow_lan,
+        structured=settings.structured_output,
     )
 
 

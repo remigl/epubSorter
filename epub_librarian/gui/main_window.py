@@ -433,7 +433,10 @@ class MainWindow(QMainWindow):
             msg += " ⚠ LLM indisponible : classement par métadonnées."
             QMessageBox.warning(self, "LLM indisponible",
                                 "Le modèle local n'a pas répondu ; les livres ont été classés à partir de leurs "
-                                f"métadonnées uniquement.\n\n{self.analysis.llm_disabled_reason}")  # fmt: skip
+                                f"métadonnées uniquement.\n\n{self.analysis.llm_disabled_reason}\n\n"
+                                "Pour trouver la cause (GPU / mémoire vidéo ou format JSON) : "
+                                "Réglages → Modèle local → « Diagnostic complet… ».\n"
+                                "Les livres seront réanalysés avec le LLM au prochain lancement de l'analyse.")  # fmt: skip
         self.status.setText(msg)
         self._update_buttons()
 

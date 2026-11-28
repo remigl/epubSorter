@@ -218,3 +218,128 @@ def test_bad_payload_raises(server):
     handler.routes[("POST", "/api/chat")] = lambda p: (200, {"unexpected": True})
     with pytest.raises(LLMResponseError):
         OllamaProvider(model="m", base_url=url).analyze("x")
+
+
+# ---------------------------------------------------------------- runner crashes / diagnosis
+CRASH = "an error was encountered while running the model: read tcp 127.0.0.1:57892->127.0.0.1:57850: wsarecv: An existing connection was forcibly closed by the remote host."
+GOOD_ANSWER = {
+    "title": "Dune", "subtitle": None, "original_title": None, "authors": ["Frank Herbert"], "language": "fr",
+    "type": "fiction", "genre": "scifi", "subgenres": ["Space Opera"], "topics": [], "series": "Dune",
+    "series_number": 1, "suggested_folder": [], "suggested_filename": None,
+    "field_confidence": {k: 0.95 for k in ["title", "authors", "type", "genre", "series", "series_number"]},
+    "confidence": 0.95, "reason": "ok",
+}  # fmt: skip
+
+
+def _ollama_routes(handler, chat):
+    handler.routes[("GET", "/api/tags")] = lambda _: (200, {"models": [{"name": "qwen2.5:7b"}]})
+    handler.routes[("GET", "/api/version")] = lambda _: (200, {"version": "0.40.19"})
+    handler.routes[("POST", "/api/chat")] = chat
+
+
+def test_runner_crash_is_retried(server):
+    handler, url = server
+    state = {"n": 0}
+
+    def chat(p):
+        state["n"] += 1
+        return (500, {"error": CRASH}) if state["n"] <= 2 else (200, {"message": {"content": "{}"}})
+
+    _ollama_routes(handler, chat)
+    p = OllamaProvider(model="qwen2.5:7b", base_url=url)
+    p.retry_delays = (0.0, 0.0)
+    assert p.analyze("x", schema={"type": "object"}) == "{}"
+    assert state["n"] == 3 and p.structured == "schema"  # a crash does NOT disable the schema
+
+
+def test_runner_crash_gives_up_after_retries(server):
+    handler, url = server
+    _ollama_routes(handler, lambda p: (500, {"error": CRASH}))
+    p = OllamaProvider(model="qwen2.5:7b", base_url=url)
+    p.retry_delays = (0.0, 0.0)
+    with pytest.raises(LLMUnavailableError):
+        p.analyze("x")
+
+
+def test_grammar_error_downgrades_to_json(server):
+    handler, url = server
+
+    def chat(p):
+        if isinstance(p.get("format"), dict):
+            return 500, {"error": "failed to load grammar from schema"}
+        return 200, {"message": {"content": "{}"}}
+
+    _ollama_routes(handler, chat)
+    p = OllamaProvider(model="qwen2.5:7b", base_url=url)
+    assert p.analyze("x", schema={"type": "object"}) == "{}" and p.structured == "json"
+
+
+def test_structured_off_sends_no_format(server):
+    handler, url = server
+    _ollama_routes(handler, lambda p: (200, {"message": {"content": "{}"}}))
+    OllamaProvider(model="m", base_url=url, structured="off").analyze("x", schema={"type": "object"})
+    assert "format" not in handler.requests[-1][1]
+
+
+def _settings(url):
+    return LLMSettings(provider="ollama", base_url=url, model="qwen2.5:7b")
+
+
+def test_diagnose_all_good(server):
+    from epub_librarian.llm.diagnose import diagnose
+
+    handler, url = server
+
+    def chat(p):
+        content = json.dumps(GOOD_ANSWER) if p.get("format") else "bonjour"
+        return 200, {"message": {"content": content}}
+
+    _ollama_routes(handler, chat)
+    report = diagnose(_settings(url))
+    assert [c.ok for c in report.checks] == [True] * 6
+    assert report.recommended_structured == "schema" and report.ok
+    assert "0.40.19" in report.checks[0].detail
+
+
+def test_diagnose_gpu_crash(server):
+    from epub_librarian.llm.diagnose import diagnose
+
+    handler, url = server
+    _ollama_routes(handler, lambda p: (500, {"error": CRASH}))
+    report = diagnose(_settings(url))
+    assert not report.ok and report.checks[2].ok is False and len(report.checks) == 3
+    assert any("GPU" in a for a in report.advice)
+    assert "forcibly closed" in report.to_text()
+
+
+def test_diagnose_schema_only_problem(server):
+    from epub_librarian.llm.diagnose import diagnose
+
+    handler, url = server
+
+    def chat(p):
+        if isinstance(p.get("format"), dict) and p["format"].get("required"):
+            return 500, {"error": CRASH}  # the big schema crashes the runner
+        return 200, {"message": {"content": json.dumps(GOOD_ANSWER) if p.get("format") else "bonjour"}}
+
+    _ollama_routes(handler, chat)
+    report = diagnose(_settings(url))
+    assert report.recommended_structured == "json"
+    assert any("JSON simple" in a for a in report.advice)
+
+
+def test_diagnose_server_down():
+    from epub_librarian.llm.diagnose import diagnose
+
+    report = diagnose(LLMSettings(provider="ollama", base_url="http://127.0.0.1:9", model="m", timeout=2))
+    assert not report.ok and len(report.checks) == 1
+
+
+def test_log_excerpt(tmp_path):
+    from epub_librarian.llm.diagnose import read_log_excerpt
+
+    log = tmp_path / "server.log"
+    log.write_text("time=1 level=INFO msg=hello\ntime=2 level=INFO msg=\"inference compute\" library=rocm name=gfx1032\n"
+                   "time=3 level=ERROR msg=\"llama runner terminated\" error=\"exit status 0xc0000005\"\n")  # fmt: skip
+    lines = read_log_excerpt(log)
+    assert len(lines) == 2 and "exit status" in lines[1]

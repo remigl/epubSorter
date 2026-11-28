@@ -297,6 +297,24 @@ def cmd_llm(args: argparse.Namespace) -> int:
     print(
         f"Fournisseur : {PROVIDERS[cfg.llm.provider][0]} — {provider.endpoint()} — confidentialité : {privacy_status(provider).upper()}"
     )
+    if args.action in ("diagnose", "check"):
+        from epub_librarian.classifier.taxonomy import Taxonomy
+        from epub_librarian.llm.diagnose import diagnose
+
+        print("Diagnostic en cours (le premier appel charge le modèle, cela peut prendre une minute)…\n")
+        report = diagnose(
+            cfg.llm, Taxonomy.from_config(cfg.taxonomy), lambda i, t, m: print(f"[{i}/{t}] {m}", flush=True)
+        )
+        print("\n" + report.to_text())
+        rec = report.recommended_structured
+        if rec and rec != cfg.llm.structured_output:
+            if args.apply or _confirm(
+                f"Enregistrer « llm.structured_output: {rec} » dans la configuration ?", False
+            ):
+                full = load_config(args.config)
+                full.llm.structured_output = rec
+                print(f"Configuration mise à jour : {save_config(full, args.config)}")
+        return 0 if report.ok else 2
     try:
         models = provider.list_models()
     except Exception as e:
@@ -305,26 +323,6 @@ def cmd_llm(args: argparse.Namespace) -> int:
     print("Modèles disponibles :" if models else "Aucun modèle installé.")
     for m in models:
         print(f"  - {m}{'  (sélectionné)' if m == cfg.llm.model else ''}")
-    if args.action == "check":
-        from epub_librarian.classifier.taxonomy import Taxonomy
-        from epub_librarian.llm.json_repair import parse_llm_json
-        from epub_librarian.llm.schema import build_schema, coerce, validate
-
-        tax = Taxonomy.from_config(cfg.taxonomy)
-        schema = build_schema(tax)
-        prompt = ('EPUB data: {"title": "Dune", "authors": ["Frank Herbert"], "language": "en"}\n'
-                  "Return the JSON object now.")  # fmt: skip
-        from epub_librarian.llm.prompts import system_prompt
-
-        try:
-            raw = provider.analyze(prompt, system=system_prompt(tax), schema=schema)
-            data = coerce(parse_llm_json(raw), tax)
-            errors = validate(data, schema)
-        except Exception as e:
-            print(f"Échec du test : {e}")
-            return 2
-        print("Test de classification :", "OK" if not errors else f"JSON invalide {errors[:2]}")
-        print(json.dumps(data, ensure_ascii=False, indent=1))
     return 0
 
 
@@ -419,7 +417,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_config)
 
     s = sub.add_parser("llm", help="vérifie le serveur LLM local")
-    s.add_argument("action", choices=["models", "check"])
+    s.add_argument("action", choices=["models", "check", "diagnose"], help="check = diagnose")
+    s.add_argument("--apply", action="store_true", help="enregistrer la recommandation du diagnostic")
     s.set_defaults(func=cmd_llm)
 
     s = sub.add_parser("demo", help="crée une petite bibliothèque EPUB synthétique pour essayer")
