@@ -292,7 +292,7 @@ EPUB ─► extraction (zip/OPF/NCX/nav, lecture seule)
   original fourni par le LLM, ou langue différente). Les tomes différents d'une série ne sont jamais des doublons.
   La « meilleure » copie est choisie selon EPUB 3, couverture, ISBN, description, taille, déjà rangée…
 - **Noms Windows** : caractères `< > : " / \ | ? *` remplacés, noms réservés (`CON`, `NUL`, `COM1`…) préfixés,
-  points/espaces finaux retirés (d'où le dossier `Tolkien, J.R.R` sans point final : Windows ne l'autorise pas),
+  points/espaces finaux retirés (Windows ne les autorise pas en fin de nom),
   longueur du nom et du chemin limitées (240 caractères par défaut), collisions suffixées ` (2)`.
 
 ---
