@@ -35,8 +35,6 @@ def build_schema(taxonomy: Taxonomy) -> dict[str, Any]:
             "topics",
             "series",
             "series_number",
-            "suggested_folder",
-            "suggested_filename",
             "field_confidence",
             "confidence",
             "reason",
@@ -49,12 +47,10 @@ def build_schema(taxonomy: Taxonomy) -> dict[str, Any]:
             "language": nullable_str,
             "type": {"type": "string", "enum": taxonomy.type_ids},
             "genre": {"type": ["string", "null"], "enum": [*taxonomy.genre_ids(), None]},
-            "subgenres": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
-            "topics": {"type": "array", "items": {"type": "string"}, "maxItems": 15},
+            "subgenres": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
+            "topics": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
             "series": nullable_str,
             "series_number": {"type": ["number", "null"], "minimum": 0, "maximum": 999},
-            "suggested_folder": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
-            "suggested_filename": nullable_str,
             "field_confidence": {
                 "type": "object",
                 "additionalProperties": False,
@@ -168,8 +164,8 @@ def coerce(data: dict[str, Any], taxonomy: Taxonomy) -> dict[str, Any]:
             type_id, genre_id = hit[0], genre_id or hit[1]
     out["type"] = type_id or "unknown"
     out["genre"] = genre_id
-    out["subgenres"] = subgenres[:10]
-    out["topics"] = _str_list(data.get("topics"), 15)
+    out["subgenres"] = subgenres[:3]
+    out["topics"] = _str_list(data.get("topics"), 3)
 
     out["series"] = _s(data.get("series"))
     num = data.get("series_number", data.get("series_index"))
@@ -184,10 +180,6 @@ def coerce(data: dict[str, Any], taxonomy: Taxonomy) -> dict[str, Any]:
     out["series_number"] = n if n is not None and 0 <= n <= 999 else None
     if out["series"] is None and out["series_number"] is not None and n == 0:
         out["series_number"] = None
-
-    sf = data.get("suggested_folder")
-    out["suggested_folder"] = _str_list(sf.split("/") if isinstance(sf, str) else sf, 6)
-    out["suggested_filename"] = _s(data.get("suggested_filename"))
 
     global_conf = _conf(data.get("confidence"), 0.5)
     fc_raw = data.get("field_confidence") or data.get("confidences") or {}

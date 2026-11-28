@@ -506,6 +506,22 @@ class LibraryService:
         return fixed
 
 
+def speed_summary(stats: dict[str, float]) -> str:
+    """ "412 livres analysés par le LLM (9.4 s en moyenne) · 35 repris d'un autre fichier · 2 000 en cache"."""
+    parts = []
+    books = int(stats.get("llm_books", 0))
+    if books:
+        avg = stats.get("llm_seconds", 0.0) / books
+        parts.append(f"{books} livre(s) analysé(s) par le LLM ({avg:.1f} s en moyenne)")
+    if stats.get("sibling_reuse"):
+        parts.append(f"{int(stats['sibling_reuse'])} repris d'un autre fichier du même livre")
+    if stats.get("skipped_llm"):
+        parts.append(f"{int(stats['skipped_llm'])} classé(s) sans LLM")
+    if stats.get("cached"):
+        parts.append(f"{int(stats['cached'])} déjà analysé(s)")
+    return " · ".join(parts)
+
+
 def proposals_summary(plan: Plan) -> dict[str, int]:
     return plan.stats()
 

@@ -32,8 +32,9 @@ Rules:
 - "language": ISO 639-1 code (fr, en, de...).
 - "confidence" and "field_confidence" are honest probabilities between 0 and 1.
   Use low values when you guess. Never invent: unknown -> null with a low confidence.
-- "suggested_folder" / "suggested_filename": informative only.
-- "reason": one short sentence in French explaining the classification.
+- "subgenres" and "topics": at most 3 short labels each.
+- "reason": one short sentence in French (15 words max).
+- Answer with compact JSON (no indentation, no extra keys).
 
 Allowed types and genres:
 {taxonomy.labels_for_prompt()}

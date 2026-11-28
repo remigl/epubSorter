@@ -206,3 +206,55 @@ def test_level3_notes(epub_factory):
     c = _engine(MockProvider(responder)).classify(b)
     assert c.analysis_level == 3 and c.genre == "scifi"
     assert any(s.startswith("Excerpt") for s in seen)
+
+
+def test_same_book_in_another_file_reuses_the_analysis(tmp_path):
+    """EPUB + PDF (or a second edition) of the same book: one LLM analysis, same result."""
+    from conftest import smart_responder
+
+    from epub_librarian.config.settings import AppConfig
+    from epub_librarian.core.services import LibraryService, speed_summary
+    from epub_librarian.database.db import Database
+    from epub_librarian.epub.synthetic import make_epub
+    from epub_librarian.pdf.synthetic import make_pdf
+
+    make_epub(tmp_path / "src" / "a_dune.epub", title="Dune", authors=["Frank Herbert"])
+    make_pdf(tmp_path / "src" / "b_dune.pdf", title="Dune", author="Frank Herbert")
+    make_epub(
+        tmp_path / "src" / "c_dune_copy2.epub", title="DUNE", authors=["Herbert, Frank"], identifier="urn:x"
+    )
+    llm = MockProvider(smart_responder)
+    svc = LibraryService(AppConfig(), Database(tmp_path / "x.sqlite3"), llm)
+    res = svc.analyze(str(tmp_path / "src"))
+    cls = [res.classifications[b.sha256] for b in res.books]
+    assert {c.genre for c in cls} == {"scifi"} and all(c.confidence >= 0.9 for c in cls)
+    assert res.stats["sibling_reuse"] == 2 and res.stats["llm_books"] == 1
+    assert "repris d'un autre fichier" in speed_summary(res.stats)
+    # a second run: everything comes from the cache
+    res2 = LibraryService(AppConfig(), svc.db, llm).analyze(str(tmp_path / "src"))
+    assert res2.stats["cached"] == 3 and res2.stats["llm_calls"] == 0
+
+
+def test_different_books_are_not_reused(tmp_path):
+    from conftest import smart_responder
+
+    from epub_librarian.config.settings import AppConfig
+    from epub_librarian.core.services import LibraryService
+    from epub_librarian.database.db import Database
+    from epub_librarian.epub.synthetic import make_epub
+
+    make_epub(tmp_path / "src" / "a.epub", title="Dune", authors=["Frank Herbert"])
+    make_epub(
+        tmp_path / "src" / "b.epub", title="Le Messie de Dune", authors=["Frank Herbert"], identifier="urn:y"
+    )
+    svc = LibraryService(AppConfig(), Database(tmp_path / "x.sqlite3"), MockProvider(smart_responder))
+    res = svc.analyze(str(tmp_path / "src"))
+    assert res.stats["sibling_reuse"] == 0 and res.stats["llm_books"] == 2
+
+
+def test_compact_answer_schema():
+    from epub_librarian.llm.schema import build_schema
+
+    props = build_schema(Taxonomy())["properties"]
+    assert "suggested_folder" not in props and "suggested_filename" not in props
+    assert props["topics"]["maxItems"] == 3 and props["subgenres"]["maxItems"] == 3

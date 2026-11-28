@@ -435,7 +435,9 @@ class MainWindow(QMainWindow):
         self._show_plan(plan)
         self.dup_view.set_groups(self.analysis.duplicates, self.analysis.books)
         self.tabs.setTabText(1, f"Doublons ({len(self.analysis.duplicates)})")
-        msg = "Analyse terminée."
+        from epub_librarian.core.services import speed_summary
+
+        msg = "Analyse terminée. " + speed_summary(self.analysis.stats)
         if self.analysis.llm_disabled_reason:
             msg += " ⚠ LLM indisponible : classement par métadonnées."
             QMessageBox.warning(self, "LLM indisponible",

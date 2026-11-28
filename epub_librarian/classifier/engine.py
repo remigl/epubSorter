@@ -72,7 +72,13 @@ class ClassificationEngine:
         self._lock = threading.Lock()
         self._consecutive_failures = 0
         self.llm_disabled_reason: str | None = None
-        self.stats = {"llm_calls": 0, "cache_hits": 0, "invalid_json": 0, "fallbacks": 0}
+        self.stats: dict[str, float] = {
+            "llm_calls": 0, "cache_hits": 0, "invalid_json": 0, "fallbacks": 0,
+            "llm_seconds": 0.0, "llm_books": 0, "sibling_reuse": 0, "skipped_llm": 0,
+        }  # fmt: skip
+        # Books already classified with high confidence in this run, by ISBN and by title + author:
+        # another file of the same book (EPUB + PDF, second edition...) reuses that result.
+        self._siblings: dict[str, Classification] = {}
         self.known_surnames: set[str] = db.known_surnames() if db else set()
 
     # ------------------------------------------------------------------ identity
@@ -108,6 +114,10 @@ class ClassificationEngine:
         if not force and self.db is not None:
             cached = self.db.get_classification(book.sha256, key)
             if cached is not None:
+                if cached.llm_used:
+                    self._register_sibling(cached)
+                with self._lock:
+                    self.stats["cached"] = self.stats.get("cached", 0) + 1
                 return cached
         cls = self._classify(book, cancel)
         degraded = any("LLM indisponible" in w for w in cls.warnings)
@@ -134,7 +144,19 @@ class ClassificationEngine:
             return best
         if a.skip_llm_when_metadata_sufficient and best.confidence >= auto:
             log.debug("Metadata conclusive, LLM skipped: %s", book.filename)
+            self.stats["skipped_llm"] += 1
             return best
+
+        found = self._find_sibling(best)
+        if found is not None:
+            sibling, by_isbn = found
+            reused = self._decide(book, self._with_sibling(fields, sibling, by_isbn), extra, None, level=0)
+            if reused.confidence >= auto:
+                reused.reason = "Même livre qu'un autre fichier déjà analysé — " + (sibling.reason or "")
+                reused.sources["sibling"] = sibling.title or ""
+                self.stats["sibling_reuse"] += 1
+                log.debug("Classification reused from the same book: %s", book.filename)
+                return reused
 
         level = 1 if (metadata_is_sufficient(book) or not a.level2_enabled) else 2
         while level <= 3:
@@ -164,7 +186,63 @@ class ClassificationEngine:
                 best.analysis_level,
                 book.filename,
             )
+            with self._lock:
+                self.stats["llm_books"] += 1
+            self._register_sibling(best)
         return best
+
+    # ------------------------------------------------------------------ same book, other file
+    @staticmethod
+    def _sibling_keys(c: Classification) -> list[str]:
+        keys = []
+        if c.isbn:
+            keys.append(f"isbn:{c.isbn}")
+        if c.title and c.authors:
+            from epub_librarian.metadata.authors import surname_translit_key
+            from epub_librarian.metadata.titles import title_key
+
+            tk = title_key(c.title)
+            if len(tk) >= 3:
+                keys.append(f"ta:{tk}|{surname_translit_key(c.authors[0])}|{c.language or ''}")
+        return keys
+
+    def _register_sibling(self, c: Classification) -> None:
+        if c.confidence < self.config.confidence.automatic:
+            return
+        with self._lock:
+            for k in self._sibling_keys(c):
+                self._siblings.setdefault(k, c)
+
+    def _find_sibling(self, c: Classification) -> tuple[Classification, bool] | None:
+        """Returns (sibling, matched_by_isbn)."""
+        # Only trust the title / author keys of this file when they are reasonably sure.
+        if c.confidences.get("title", 0) < 0.6 or c.confidences.get("authors", 0) < 0.6:
+            keys = [k for k in self._sibling_keys(c) if k.startswith("isbn:")]
+        else:
+            keys = self._sibling_keys(c)
+        with self._lock:
+            hit = next((k for k in keys if k in self._siblings), None)
+            return (self._siblings[hit], hit.startswith("isbn:")) if hit else None
+
+    @staticmethod
+    def _with_sibling(fields: Fields, s: Classification, by_isbn: bool) -> Fields:
+        out: Fields = {k: list(v) for k, v in fields.items()}
+        conf = s.confidences
+
+        def add(key: str, value: Any, c: float) -> None:
+            if value not in (None, "", []):
+                # same book (same ISBN, or same title + author + language): same trust as its own analysis
+                out.setdefault(key, []).append(Candidate(value, c, "sibling"))
+
+        add("title", s.title, conf.get("title", s.confidence))
+        add("authors", s.authors, conf.get("authors", s.confidence))
+        add("type", s.book_type if s.book_type != "unknown" else None, conf.get("type", s.confidence))
+        add("genre", s.genre, conf.get("genre", s.confidence))
+        add("series", s.series, conf.get("series", 0.0))
+        if s.series and by_isbn:  # two volumes can share a title ("Œuvres complètes"): only an ISBN proves the number
+            add("series_number", s.series_number, conf.get("series_number", 0.0))
+        add("language", s.language, conf.get("language", 0.0))
+        return out
 
     # ------------------------------------------------------------------ LLM calls
     def _sample_budget(self, book: BookFile, level: int, share: float = 1.0) -> int:
@@ -244,6 +322,7 @@ class ClassificationEngine:
         with self._lock:
             self._consecutive_failures = 0
             self.stats["llm_calls"] += 1
+            self.stats["llm_seconds"] += time.monotonic() - t0
         if self.db is not None:
             self.db.save_llm_response(
                 book.sha256, level, self.provider.model_id, ph, {"raw": raw}, time.monotonic() - t0

@@ -121,6 +121,10 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     counts = {lvl: sum(1 for r in rows if r["level"] == lvl) for lvl in ("high", "review", "low")}
     print(f"\n✓ {counts['high']} haute confiance   ⚠ {counts['review']} à vérifier   ? {counts['low']} inconnus   "
           f"⧉ {len(res.duplicates)} groupe(s) de doublons", file=sys.stderr)  # fmt: skip
+    from epub_librarian.core.services import speed_summary
+
+    if speed_summary(res.stats):
+        print(speed_summary(res.stats), file=sys.stderr)
     if res.llm_disabled_reason:
         print(f"LLM indisponible : {res.llm_disabled_reason}", file=sys.stderr)
     return 0

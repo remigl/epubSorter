@@ -17,7 +17,7 @@ class LLMOptions:
     temperature: float = 0.1
     context: int = 0  # 0 = automatic (DEFAULT_CONTEXT, constant for the whole session)
     timeout: float = 180.0
-    max_output_tokens: int = 700
+    max_output_tokens: int = 450  # the JSON answer is ~150-250 tokens
 
 
 class LocalLLMProvider(ABC):

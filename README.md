@@ -274,7 +274,11 @@ EPUB ─► extraction (zip/OPF/NCX/nav, lecture seule)
 ```
 
 - **Le LLM n'est consulté que si nécessaire.** Hash identique → aucune réanalyse. Métadonnées concluantes → pas
-  d'appel. Les réponses du modèle sont mises en cache (par livre, modèle et prompt).
+  d'appel. Même livre dans un autre fichier (EPUB + PDF, autre copie : même ISBN, ou même titre + auteur + langue)
+  → le résultat de la première analyse est repris. Les réponses du modèle sont mises en cache.
+- **Réponse compacte** : le modèle ne renvoie que les champs utiles (≈ 1/3 de texte généré en moins), ce qui laisse
+  aussi plus de place aux extraits du livre dans le contexte. Fin d'analyse : nombre de livres passés par le LLM et
+  temps moyen par livre.
 - **Sortie structurée stricte** : JSON Schema (avec *structured outputs* Ollama / `response_format` OpenAI-compatible),
   puis réparation automatique (blocs de code, virgules en trop, guillemets…), puis 2ᵉ requête avec la liste des
   erreurs, puis repli sur les métadonnées, puis `A Trier`.
