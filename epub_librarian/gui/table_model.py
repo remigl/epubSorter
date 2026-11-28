@@ -170,13 +170,21 @@ class ProposalFilter(QSortFilterProxyModel):
         self.text = ""
         self.setSortRole(Qt.ItemDataRole.DisplayRole)
 
+    def _refilter(self, change: Any) -> None:
+        if hasattr(self, "beginFilterChange") and hasattr(self, "endFilterChange"):
+            # Qt >= 6.10: invalidateFilter() is deprecated
+            self.beginFilterChange()
+            change()
+            self.endFilterChange()
+        else:  # pragma: no cover - older Qt
+            change()
+            self.invalidateFilter()
+
     def set_mode(self, mode: str) -> None:
-        self.mode = mode
-        self.invalidateFilter()
+        self._refilter(lambda: setattr(self, "mode", mode))
 
     def set_text(self, text: str) -> None:
-        self.text = fold(text)
-        self.invalidateFilter()
+        self._refilter(lambda: setattr(self, "text", fold(text)))
 
     def filterAcceptsRow(self, source_row: int, source_parent: Index) -> bool:
         model = self.sourceModel()

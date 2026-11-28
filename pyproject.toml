@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,7 @@ name = "epub-librarian"
 version = "0.1.0"
 description = "Gestionnaire local et réversible de bibliothèque EPUB, assisté par un LLM local"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "Rémi Gladieu" }]
 requires-python = ">=3.10"
 dependencies = [
@@ -17,8 +17,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = ["PySide6>=6.5"]
-build = ["PySide6>=6.5", "pyinstaller>=6.0"]
+gui = ["PySide6-Essentials>=6.5"]
+build = ["PySide6-Essentials>=6.5", "pyinstaller>=6.0"]
 dev = ["pytest>=7.4", "ruff>=0.4"]
 
 [project.scripts]
