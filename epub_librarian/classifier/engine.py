@@ -48,7 +48,7 @@ log = get_logger("classifier")
 ANALYZER_VERSION = 1
 MAX_CONSECUTIVE_FAILURES = 3
 
-OVERRIDABLE = ("title", "authors", "book_type", "genre", "series", "series_number", "language")
+OVERRIDABLE = ("title", "authors", "book_type", "genre", "series", "series_number", "language", "isbn")
 
 
 def _same_authors(a: list[str], b: list[str]) -> bool:

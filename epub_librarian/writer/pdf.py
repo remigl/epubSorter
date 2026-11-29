@@ -9,6 +9,7 @@ import os
 from lxml import etree
 
 from epub_librarian.core.errors import FileOperationError
+from epub_librarian.core.text import fold
 from epub_librarian.filesystem.hashing import sha256_file
 from epub_librarian.metadata.authors import display_name
 from epub_librarian.writer import MetadataUpdate, MetadataWriteSkipped, WriteResult
@@ -91,10 +92,12 @@ def write_pdf_metadata(path: str, upd: MetadataUpdate, changes: list[str]) -> Wr
         for k in str((reader.metadata or {}).get("/Keywords") or "").replace(";", ",").split(",")
         if k.strip()
     ]
+    drop = {fold(s) for s in upd.remove_subjects} - {fold(s) for s in upd.subjects}
+    keywords = [k for k in keywords if fold(k) not in drop]
     for s in upd.subjects:
         if s.lower() not in {k.lower() for k in keywords}:
             keywords.append(s)
-    if keywords:
+    if keywords or drop:
         info["/Keywords"] = ", ".join(keywords)
 
     writer = PdfWriter(io.BytesIO(original), incremental=True)

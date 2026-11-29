@@ -44,6 +44,26 @@ L'aperçu indique pour chaque livre ce qui sera corrigé.
 - Le cache est conservé : un fichier corrigé n'est pas réanalysé par le LLM.
 - Désactivable : *Réglages → Sécurité* (`metadata.write_on_apply`) ou `organize --no-metadata`.
 
+## Onglet « Ma bibliothèque » : consulter, corriger, ranger
+
+Le deuxième onglet montre la bibliothèque organisée telle qu'elle est sur le disque :
+
+- **Arborescence** à gauche (genres, puis auteurs, avec le nombre de livres), **liste** au centre (titre,
+  auteur, genre, série, tome, format, emplacement), recherche, tri par colonne.
+- **Colonne État** : « ✓ À sa place », ou « → Dossier » quand les règles actuelles rangeraient le livre ailleurs
+  (après un changement de réglage, par exemple). « Réorganiser toute la bibliothèque… » calcule alors le
+  rangement complet et l'affiche dans l'onglet Organisation pour validation, comme d'habitude.
+- **Corriger** à droite : titre, auteur(s), type, genre, série, tome, langue, ISBN. Avec plusieurs livres
+  sélectionnés, seuls les champs que vous modifiez changent (ex. donner la même série à 5 tomes).
+- **Enregistrer** (Ctrl+S) : en arrière-plan, les métadonnées sont écrites dans le fichier (EPUB et PDF, avec
+  les mêmes vérifications qu'à l'organisation) et le livre est déplacé là où vos changements le rangent. Suivent
+  aussi les livres qui en dépendent : les autres tomes de la série, les autres livres d'un auteur renommé
+  (case « Renommer cet auteur dans toute la bibliothèque »). Les dossiers vidés sont supprimés (jamais un
+  livre). Vous pouvez continuer à corriger pendant ce temps : les corrections s'enchaînent.
+- Chaque enregistrement est un lot du journal : **annulable** depuis l'onglet Historique (fichiers remis à
+  leur place, métadonnées d'origine restaurées).
+- Rien n'est réanalysé par le LLM : l'onglet relit le cache, et vos corrections sont conservées.
+
 ## Peu de dossiers, des genres stables
 
 Par défaut, les livres sont rangés dans une quinzaine de grands dossiers seulement :

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from lxml import etree
 
 from epub_librarian.core.errors import EpubError, FileOperationError
+from epub_librarian.core.text import fold
 from epub_librarian.epub.reader import MAX_XML_BYTES, EpubReader
 from epub_librarian.filesystem.hashing import sha256_file
 from epub_librarian.metadata.authors import display_name
@@ -137,9 +138,12 @@ def update_opf(opf_bytes: bytes, upd: MetadataUpdate) -> bytes:
                 el.set(f"{{{OPF}}}role", "aut")
                 el.set(f"{{{OPF}}}file-as", canon)
 
-    # ---- language (only when missing: an explicit language is respected)
-    if upd.language and not any(_local(e) == "language" and (e.text or "").strip() for e in md):
+    # ---- language (only when missing: an explicit language is respected, unless the user changed it)
+    langs = [e for e in md if _local(e) == "language" and (e.text or "").strip()]
+    if upd.language and not langs:
         dc("language", upd.language)
+    elif upd.language and upd.replace_language:
+        langs[0].text = upd.language
 
     # ---- series: calibre convention + EPUB3 collection
     if upd.series:
@@ -161,7 +165,10 @@ def update_opf(opf_bytes: bytes, upd: MetadataUpdate) -> bytes:
             if upd.series_index is not None:
                 meta3("group-position", format_series_number(upd.series_index, 1), sid)
 
-    # ---- subjects (added, never removed)
+    # ---- subjects (added; removed only for a genre the user replaced)
+    drop = {fold(s) for s in upd.remove_subjects} - {fold(s) for s in upd.subjects}
+    for e in [e for e in md if _local(e) == "subject" and fold((e.text or "").strip()) in drop]:
+        remove(e)
     have = {(e.text or "").strip().lower() for e in md if _local(e) == "subject"}
     for s in upd.subjects:
         if s.lower() not in have:

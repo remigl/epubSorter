@@ -202,3 +202,100 @@ def test_diagnostic_dialog(qapp, monkeypatch):
     assert dlg.recommended == "json" and dlg.btn_apply.isEnabled()
     assert "Serveur local joignable" in dlg.text.toPlainText()
     dlg.reject()
+
+
+def _idle(w, qapp, timeout=60):
+    """Until no task runs and the library tab has nothing queued."""
+    t0 = time.monotonic()
+    lv = w.library_view
+    calm = 0
+    while time.monotonic() - t0 < timeout:
+        qapp.processEvents()
+        if not w.runner.busy and not lv.pending and not lv.pending_renames and not lv._retry.isActive():
+            calm += 1
+            if calm > 40:  # idle for a while: nothing left to start (queued timers included)
+                return
+        else:
+            calm = 0
+        time.sleep(0.01)
+    pytest.fail("the window did not become idle")
+
+
+def test_library_tab(qapp, tmp_path, monkeypatch):
+    from epub_librarian.core.models import ProposalAction
+    from epub_librarian.gui.main_window import MainWindow
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(
+        QMessageBox, "critical", lambda *a, **k: pytest.fail(f"error dialog: {a[2] if len(a) > 2 else a}")
+    )
+    src, dst = tmp_path / "Livres", tmp_path / "Bib"
+    make_demo_library(src)
+    service = LibraryService(AppConfig(), Database(tmp_path / "lib.sqlite3"), MockProvider(smart_responder))
+    plan = service.preview(str(src), str(dst))
+    for q in plan.proposals:
+        q.selected = q.action == ProposalAction.MOVE
+    service.apply_plan(plan)
+
+    w = MainWindow(service, config_path=str(tmp_path / "cfg.yaml"))
+    w.show()
+    w.dst_edit.setText(str(dst))
+    w.tabs.setCurrentWidget(w.library_view)
+    _idle(w, qapp)
+    lv = w.library_view
+    assert lv.state is not None and lv.model.rowCount() == len(lv.state.analysis.books) > 10
+    assert lv.tree.topLevelItem(0).childCount() >= 3  # genre folders
+
+    # browse: a folder of the tree filters the list, the search too
+    top = lv.tree.topLevelItem(0)
+    imaginaire = next(top.child(i) for i in range(top.childCount()) if top.child(i).text(0) == "Imaginaire")
+    lv.tree.setCurrentItem(imaginaire)
+    assert 0 < lv.proxy.rowCount() < lv.model.rowCount()
+    lv.tree.setCurrentItem(top)
+    lv.search.setText("tolkien")
+    assert lv.proxy.rowCount() >= 2
+    lv.search.setText("")
+
+    # correct a book: metadata written, file moved, the selection follows it
+    i = next(i for i, r in enumerate(lv.model.rows)
+             if r.cls and r.cls.title == "Le Petit Prince" and r.proposal.action == ProposalAction.NONE)  # fmt: skip
+    old_path = lv.model.rows[i].path
+    lv.table.selectRow(lv.proxy.mapFromSource(lv.model.index(i, 0)).row())
+    ed = lv.editor
+    assert len(ed.rows) == 1 and ed.title_edit.text() == "Le Petit Prince"
+    ed.type_combo.setCurrentIndex(ed.type_combo.findData("fiction"))
+    ed._type_chosen(ed.type_combo.currentIndex())
+    ed.genre_combo.setCurrentIndex(ed.genre_combo.findData("literary"))
+    ed._touch("genre")
+    w._save_shortcut()  # Ctrl+S in the library tab
+    _idle(w, qapp)
+    moved = [r for r in lv.model.rows if r.cls and r.cls.title == "Le Petit Prince"]
+    assert moved and moved[0].rel_dir.startswith("Littérature") and not os.path.exists(old_path)
+    assert ed.rows and ed.rows[0].path == moved[0].path  # still selected after the move
+    assert lv.model.state_text(moved[0]) == "✓ À sa place"
+
+    # several books at once: only the touched field changes
+    rows = [i for i, r in enumerate(lv.model.rows) if r.cls and "Tolkien" in " ".join(r.cls.authors)]
+    sel = lv.table.selectionModel()
+    sel.clearSelection()
+    from PySide6.QtCore import QItemSelectionModel
+
+    for i in rows:
+        sel.select(lv.proxy.mapFromSource(lv.model.index(i, 0)),
+                   QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)  # fmt: skip
+    assert len(ed.rows) == len(rows) >= 2 and not ed.title_edit.isEnabled()
+    ed.series_edit.setText("Le Seigneur des Anneaux")
+    ed._touch("series")
+    ed.submit()
+    _idle(w, qapp)
+    titles = {r.cls.title for r in lv.model.rows if r.cls and "Tolkien" in " ".join(r.cls.authors)}
+    assert len(titles) >= 2  # titles kept
+
+    # undo (History): back where it was
+    w.undo(None)
+    _idle(w, qapp)
+    w.undo(None)
+    _idle(w, qapp)
+    assert os.path.exists(old_path)
+    w.close()

@@ -22,7 +22,7 @@ STATUS = {
     "failed": "échec",
     "running": "en cours",
 }
-KIND = {"organize": "Organisation", "undo": "Annulation"}
+KIND = {"organize": "Organisation", "edit": "Bibliothèque (corrections)", "undo": "Annulation"}
 
 
 class HistoryView(QWidget):

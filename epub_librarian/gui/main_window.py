@@ -41,6 +41,7 @@ from epub_librarian.core.services import AnalysisResult, LibraryService
 from epub_librarian.gui import theme as theme_mod
 from epub_librarian.gui.duplicates_view import DuplicatesView
 from epub_librarian.gui.history_view import HistoryView
+from epub_librarian.gui.library_view import LibraryView
 from epub_librarian.gui.log_handler import QtLogHandler
 from epub_librarian.gui.review_panel import ReviewPanel
 from epub_librarian.gui.settings_dialog import SettingsDialog
@@ -216,6 +217,17 @@ class MainWindow(QMainWindow):
         split.setSizes([980, 420])
         self.tabs.addTab(split, "Organisation")
 
+        self.library_view = LibraryView(
+            self.service, self.runner, lambda: self.dst_edit.text().strip(), self._set_progress,
+            lambda text: self.status.setText(text), self._update_buttons,
+        )  # fmt: skip
+        self.library_view.reorganize_requested.connect(self.reorganize_library)
+        self.library_view.changed.connect(self._refresh_history)
+        self.library_view.editor.open_folder_requested.connect(self._open_folder)
+        self.tabs.addTab(self.library_view, "📚 Ma bibliothèque")
+        self.tabs.currentChanged.connect(self._tab_changed)
+        self.dst_edit.textChanged.connect(self._library_root_changed)
+
         self.dup_view = DuplicatesView()
         self.dup_view.resolution_changed.connect(self._on_duplicate_resolution)
         self.tabs.addTab(self.dup_view, "Doublons")
@@ -299,7 +311,7 @@ class MainWindow(QMainWindow):
         table_sc("E", self.review.focus_edit)
         table_sc("J", lambda: self._move_current(1))
         table_sc("K", lambda: self._move_current(-1))
-        for key, fn in (("Ctrl+S", self.review.submit), ("Ctrl+F", self._focus_search), ("F5", self.start_analysis),
+        for key, fn in (("Ctrl+S", self._save_shortcut), ("Ctrl+F", self._focus_search), ("F5", self._refresh_shortcut),
                         ("Ctrl+1", lambda: self._set_filter("all")), ("Ctrl+2", lambda: self._set_filter("review")),
                         ("Ctrl+3", lambda: self._set_filter("low")), ("Ctrl+4", lambda: self._set_filter("duplicates"))):  # fmt: skip
             sc = QShortcut(QKeySequence(key), self)
@@ -313,9 +325,19 @@ class MainWindow(QMainWindow):
         if d:
             edit.setText(os.path.normpath(d))
 
+    def _in_library(self) -> bool:
+        return self.tabs.currentWidget() is self.library_view
+
+    def _save_shortcut(self) -> None:
+        (self.library_view.editor.submit if self._in_library() else self.review.submit)()
+
+    def _refresh_shortcut(self) -> None:
+        (self.library_view.load if self._in_library() else self.start_analysis)()
+
     def _focus_search(self) -> None:
-        self.search.setFocus()
-        self.search.selectAll()
+        search = self.library_view.search if self._in_library() else self.search
+        search.setFocus()
+        search.selectAll()
 
     def _set_filter(self, mode: str) -> None:
         self.filter_buttons[mode].setChecked(True)
@@ -437,11 +459,29 @@ class MainWindow(QMainWindow):
                           on_progress=self._set_progress, on_cancel=self._task_cancelled)  # fmt: skip
         self._update_buttons()
 
+    # ================================================================== library tab
+    def _tab_changed(self, _index: int) -> None:
+        if self.tabs.currentWidget() is self.library_view:
+            self.library_view.ensure_loaded()
+
+    def _library_root_changed(self, _text: str) -> None:
+        self.library_view.stale = True
+        self.library_view._update_root_label()
+
+    def reorganize_library(self, root: str) -> None:
+        """The whole library, with the current rules, in the Organisation tab (preview first)."""
+        if self.runner.busy or not root or not os.path.isdir(root):
+            return
+        self.src_edit.setText(root)
+        self.dst_edit.setText(root)
+        self.tabs.setCurrentIndex(0)
+        self.start_analysis()
+
     def _analysis_done(self, result: tuple[AnalysisResult, Plan]) -> None:
         self.analysis, plan = result
         self._show_plan(plan)
         self.dup_view.set_groups(self.analysis.duplicates, self.analysis.books)
-        self.tabs.setTabText(1, f"Doublons ({len(self.analysis.duplicates)})")
+        self.tabs.setTabText(self.tabs.indexOf(self.dup_view), f"Doublons ({len(self.analysis.duplicates)})")
         from epub_librarian.core.services import speed_summary
 
         msg = "Analyse terminée. " + speed_summary(self.analysis.stats)
@@ -638,6 +678,7 @@ class MainWindow(QMainWindow):
 
     def _apply_done(self, res: Any) -> None:
         self._refresh_history()
+        self.library_view.stale = True
         text = f"{res.done} fichier(s) organisé(s)."
         if res.metadata_written:
             text += f"\n{res.metadata_written} fichier(s) avec métadonnées corrigées."
@@ -680,6 +721,9 @@ class MainWindow(QMainWindow):
 
     def _undo_done(self, res: Any) -> None:
         self._refresh_history()
+        self.library_view.stale = True
+        if self.tabs.currentWidget() is self.library_view:
+            QTimer.singleShot(0, self.library_view.ensure_loaded)
         self._update_buttons()
         text = f"{res.restored} fichier(s) restauré(s)."
         if res.failed:
@@ -712,6 +756,8 @@ class MainWindow(QMainWindow):
             self.config = new
             self.service.reconfigure(new)
             self.model.taxonomy = self.service.taxonomy
+            self.review.taxonomy = self.service.taxonomy
+            self.library_view.set_taxonomy(self.service.taxonomy)
             self._save_config()
             self._update_privacy_badge()
             if self.analysis is not None:
@@ -771,7 +817,8 @@ class MainWindow(QMainWindow):
             self, "Raccourcis clavier",
             "Dans la liste :\n  V ou Entrée : valider et passer au suivant\n  I ou Suppr : ignorer\n"
             "  Espace : cocher / décocher la sélection\n  E : modifier (focus sur le titre)\n  J / K : suivant / précédent\n\n"
-            "Partout :\n  Ctrl+S : enregistrer la modification\n  Ctrl+F : rechercher\n  F5 : analyser\n"
+            "Partout :\n  Ctrl+S : enregistrer la modification\n  Ctrl+F : rechercher\n"
+            "  F5 : analyser (Organisation) / actualiser (Ma bibliothèque)\n"
             "  Ctrl+1…4 : filtres (tout, à vérifier, inconnus, doublons)",
         )  # fmt: skip
 

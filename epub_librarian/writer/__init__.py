@@ -35,6 +35,10 @@ class MetadataUpdate:
     series_index: float | None = None
     subjects: list[str] = field(default_factory=list)  # added if missing
     isbn: str | None = None
+    # Explicit corrections made by the user in the library: the language is replaced (otherwise
+    # only a missing language is added) and outdated genre subjects are removed.
+    replace_language: bool = False
+    remove_subjects: list[str] = field(default_factory=list)
 
     @classmethod
     def from_classification(
@@ -74,12 +78,15 @@ def diff(meta: EpubMetadata | None, upd: MetadataUpdate) -> list[str]:
         out.append("auteur")
     elif upd.authors and meta.authors and any("," in a for a in meta.authors):
         out.append("auteur")  # written "Nom, Prénom": rewrite as "Prénom Nom"
-    if upd.language and not meta.language:
+    if upd.language and (
+        not meta.language or (upd.replace_language and fold(meta.language) != fold(upd.language))
+    ):
         out.append("langue")
     if upd.series and (fold(meta.series) != fold(upd.series) or meta.series_index != upd.series_index):
         out.append("série")
     have = {fold(s) for s in meta.subjects}
-    if any(fold(s) not in have for s in upd.subjects):
+    removed = {fold(s) for s in upd.remove_subjects} - {fold(s) for s in upd.subjects}
+    if any(fold(s) not in have for s in upd.subjects) or have & removed:
         out.append("genre")
     if upd.isbn and normalize_isbn(meta.isbn) != upd.isbn:
         out.append("ISBN")

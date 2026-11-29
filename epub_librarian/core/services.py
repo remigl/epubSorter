@@ -6,6 +6,7 @@ UI -> LibraryService -> (scanner, classifier, duplicates, planner, safe filesyst
 from __future__ import annotations
 
 import base64
+import dataclasses
 import os
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -59,6 +60,25 @@ class AnalysisResult:
         return self.scan.books
 
 
+@dataclass
+class LibraryState:
+    """The organised library as it is on disk, and where the current rules would put each book."""
+
+    root: str
+    analysis: AnalysisResult
+    plan: Plan
+
+    def proposal(self, path: str) -> Proposal | None:
+        return next((p for p in self.plan.proposals if p.source_path == path), None)
+
+
+@dataclass
+class EditResult:
+    apply: ApplyResult
+    moved: list[tuple[str, str]] = field(default_factory=list)  # (old path, new path)
+    metadata_only: int = 0
+
+
 class LibraryService:
     def __init__(
         self,
@@ -101,6 +121,7 @@ class LibraryService:
         cancel: CancelToken | None = None,
         force: bool = False,
         library_root: str | None = None,
+        remember: bool = True,
     ) -> AnalysisResult:
         progress = safe_progress(progress)
         scan = self.scan(source, lambda d, t, m: progress(d, t * 2 if t else 0, f"Lecture : {m}"), cancel)
@@ -152,7 +173,8 @@ class LibraryService:
             scan=scan, classifications=classifications, duplicates=dups,
             llm_disabled_reason=engine.llm_disabled_reason, stats=dict(engine.stats),
         )  # fmt: skip
-        self.last_analysis = result
+        if remember:  # the library tab keeps its own analysis
+            self.last_analysis = result
         progress(total * 2, total * 2, "Analyse terminée")
         return result
 
@@ -260,8 +282,10 @@ class LibraryService:
         proposals: list[Proposal] | None = None,
         progress: ProgressCallback | None = None,
         cancel: CancelToken | None = None,
+        analysis: AnalysisResult | None = None,
     ) -> ApplyResult:
         progress = safe_progress(progress)
+        analysis = analysis or self.last_analysis
         todo = [
             p
             for p in (proposals if proposals is not None else plan.selected_changes())
@@ -275,7 +299,7 @@ class LibraryService:
         )
         result = ApplyResult(batch_id=batch_id)
         journal = JsonlJournal(plan.destination, batch_id) if self.config.safety.create_backup_log else None
-        books = {b.path: b for b in (self.last_analysis.books if self.last_analysis else [])}
+        books = {b.path: b for b in (analysis.books if analysis else [])}
         log.info("Applying %d operations (batch %d, mode %s)", len(todo), batch_id, mode)
         try:
             for i, p in enumerate(todo, 1):
@@ -302,9 +326,11 @@ class LibraryService:
 
     def _apply_one(
         self, p: Proposal, batch_id: int, book: BookFile | None, journal: JsonlJournal | None,
-        result: ApplyResult, root: str,
+        result: ApplyResult, root: str, *, copy_only: bool | None = None, write_meta: bool | None = None,
+        edited_from: Classification | None = None,
     ) -> None:  # fmt: skip
-        copy_only = self.config.organization.mode == "copy"
+        if copy_only is None:
+            copy_only = self.config.organization.mode == "copy"
         op = "copy" if copy_only else "move"
         assert p.destination_path is not None
         op_id = self.db.add_operation(
@@ -348,13 +374,28 @@ class LibraryService:
             self.db.upsert_file(p.destination_path, p.sha256, st.st_size, st.st_mtime_ns)
         result.done += 1
         log.info("Move completed: %s -> %s", os.path.basename(p.source_path), p.destination_path)
-        if self.config.metadata.write_on_apply and p.action == ProposalAction.MOVE and p.classification:
-            self._write_metadata(p, batch_id, book, journal, result)
+        if write_meta is None:
+            write_meta = self.config.metadata.write_on_apply and p.action == ProposalAction.MOVE
+        if write_meta and p.classification:
+            self._write_metadata(p, batch_id, book, journal, result, edited_from)
 
-    def metadata_update(self, p: Proposal) -> MetadataUpdate | None:
+    def metadata_update(
+        self, p: Proposal, edited_from: Classification | None = None
+    ) -> MetadataUpdate | None:
+        """``edited_from``: the classification before an explicit correction in the library tab:
+        the language is then replaced and the genre subject it replaces is removed."""
         if p.classification is None:
             return None
-        return MetadataUpdate.from_classification(p.classification, self.taxonomy, self.config)
+        upd = MetadataUpdate.from_classification(p.classification, self.taxonomy, self.config)
+        if edited_from is not None:
+            c = p.classification
+            upd.replace_language = bool(c.language) and c.language != edited_from.language
+            if (edited_from.book_type, edited_from.genre) != (c.book_type, c.genre):
+                old = self.taxonomy.genre_label(
+                    edited_from.book_type, edited_from.genre
+                ) or self.taxonomy.type_label(edited_from.book_type)
+                upd.remove_subjects = [old] if old else []
+        return upd
 
     def _write_metadata(
         self,
@@ -363,10 +404,11 @@ class LibraryService:
         book: BookFile | None,
         journal: JsonlJournal | None,
         result: ApplyResult,
+        edited_from: Classification | None = None,
     ) -> None:
         """Correct the metadata inside the organised file. A failure never undoes the move."""
         path = p.destination_path
-        upd = self.metadata_update(p)
+        upd = self.metadata_update(p, edited_from)
         if path is None or upd is None or book is None or not book.is_valid:
             return
         op_id = self.db.add_operation(batch_id, "metadata", path, path, p.sha256, os.path.getsize(path))
@@ -403,6 +445,102 @@ class LibraryService:
             log.debug("Cache update after metadata write failed: %s", e)
         result.metadata_written += 1
         log.info("Metadata written (%s): %s", ", ".join(res.changed), os.path.basename(path))
+
+    # ------------------------------------------------------------------ library tab
+    def load_library(
+        self, root: str, progress: ProgressCallback | None = None, cancel: CancelToken | None = None
+    ) -> LibraryState:
+        """Read the organised library (cached analyses: fast) without touching the Organisation tab."""
+        analysis = self.analyze(root, progress, cancel, remember=False)
+        return LibraryState(root, analysis, self.build_plan(analysis, root, root))
+
+    def edit_library(
+        self,
+        state: LibraryState,
+        edits: dict[str, dict[str, Any]],
+        renames: list[tuple[str, str]] | None = None,
+        progress: ProgressCallback | None = None,
+        cancel: CancelToken | None = None,
+    ) -> EditResult:
+        """Apply corrections made in the library: the metadata are written into the files and the
+        books (and only the books whose place depends on the change, e.g. the other volumes of a
+        series or the other books of a renamed author) are moved to where the rules now put them.
+        One journaled batch: everything can be undone."""
+        progress = safe_progress(progress)
+        root = state.root
+        analysis = state.analysis
+        before = {p.source_path: p for p in self.build_plan(analysis, root, root).proposals}
+        engine = self.engine()
+        for current, new in renames or []:
+            self.rename_author(current, new, analysis)
+        for sha, ov in edits.items():
+            merged = {**self.db.get_overrides(sha), **ov}
+            self.db.set_overrides(sha, merged)
+            base = self.db.get_classification(sha) or analysis.classifications.get(sha)
+            if base is not None:
+                analysis.classifications[sha] = engine.apply_overrides(base, merged)
+        after = self.build_plan(analysis, root, root)
+
+        todo: list[tuple[Proposal, Classification | None]] = []
+        for p in after.proposals:
+            b = before.get(p.source_path)
+            if p.error or p.classification is None or b is None:
+                continue
+            if p.sha256 in edits:
+                todo.append((p, b.classification))
+            elif p.action == ProposalAction.MOVE and b.action == ProposalAction.NONE:
+                todo.append((p, None))  # moved because of the change (series, author renamed...)
+            elif b.classification and b.classification.authors != p.classification.authors and renames:
+                todo.append((p, b.classification))  # author renamed: written in the file
+        out = EditResult(ApplyResult(batch_id=None))
+        if not todo:
+            state.plan = after
+            return out
+        batch_id = self.db.create_batch(
+            "edit", f"Bibliothèque : {len(todo)} livre(s) modifié(s)", root, root, "move"
+        )
+        out.apply.batch_id = batch_id
+        journal = JsonlJournal(root, batch_id) if self.config.safety.create_backup_log else None
+        books = {b.path: b for b in analysis.books}
+        left: list[str] = []
+        log.info("Library edit: %d book(s) (batch %d)", len(todo), batch_id)
+        try:
+            for i, (p, edited_from) in enumerate(todo, 1):
+                if cancel and cancel.cancelled:
+                    out.apply.skipped += len(todo) - i + 1
+                    break
+                progress(i - 1, len(todo), os.path.basename(p.source_path))
+                book = books.get(p.source_path)
+                if p.action == ProposalAction.MOVE and p.destination_path:
+                    done = out.apply.done
+                    self._apply_one(p, batch_id, book, journal, out.apply, root, copy_only=False,
+                                    write_meta=True, edited_from=edited_from)  # fmt: skip
+                    if out.apply.done > done:
+                        out.moved.append((p.source_path, p.destination_path))
+                        left.append(os.path.dirname(p.source_path))
+                else:  # stays where it is (or a duplicate): metadata only
+                    in_place = dataclasses.replace(
+                        p, action=ProposalAction.NONE, destination_path=p.source_path
+                    )
+                    written = out.apply.metadata_written
+                    self._write_metadata(in_place, batch_id, book, journal, out.apply, edited_from)
+                    out.metadata_only += out.apply.metadata_written - written
+            progress(len(todo), len(todo), "Terminé")
+        finally:
+            if journal:
+                journal.close()
+            ok = out.apply.failed == 0 and out.apply.skipped == 0 and out.apply.metadata_failed == 0
+            self.db.set_batch_status(batch_id, "applied" if ok else "partial")
+        # Folders emptied by the moves (old author / genre folders): removed if empty, never the root.
+        dirs: list[str] = []
+        for d in left:
+            while d and norm(d) != norm(root) and norm(d).startswith(norm(root)):
+                dirs.append(d)
+                d = os.path.dirname(d)
+        remove_empty_dirs(dirs)
+        log.info("Library edit: %d moved, %d corrected in place, %d failed",
+                 len(out.moved), out.metadata_only, out.apply.failed)  # fmt: skip
+        return out
 
     # ------------------------------------------------------------------ undo
     def undo(self, batch_id: int | None = None, progress: ProgressCallback | None = None) -> UndoResult:

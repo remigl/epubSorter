@@ -399,7 +399,7 @@ class Database:
 
     def last_undoable_batch(self) -> sqlite3.Row | None:
         return self._one(
-            "SELECT * FROM batches WHERE kind='organize' AND status IN ('applied', 'partial') ORDER BY id DESC LIMIT 1"
+            "SELECT * FROM batches WHERE kind IN ('organize', 'edit') AND status IN ('applied', 'partial') ORDER BY id DESC LIMIT 1"
         )
 
     def add_operation(
