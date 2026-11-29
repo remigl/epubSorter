@@ -118,7 +118,9 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
     i = next(
         i
         for i, r in enumerate(before[:-1])
-        if w.model.proposal(r).classification is not None and w.model.proposal(r).level.value != "high"
+        if not w.model.proposal(r).error
+        and w.model.proposal(r).action.value in ("move", "unsorted")
+        and w.model.proposal(r).level.value != "high"
     )
     w.table.setCurrentIndex(w.proxy.index(i, 3))
     w.validate_current()
