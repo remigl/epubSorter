@@ -144,3 +144,63 @@ def parse_series(text: str | None) -> SeriesInfo | None:
             continue
         return SeriesInfo(name=series, number=num, confidence=conf, title=title, marker=marker)
     return None
+
+
+_TRAILING_ROMAN = re.compile(r"^(?P<base>.*?[A-Za-zÀ-ÿ].*?)[\s,.\-–—]+(?P<num>[IVX]{1,5})\s*(?:\(.*\))?$")
+_YEAR = re.compile(r"^(1[5-9]|20)\d\d$")
+
+
+def split_volume(text: str | None) -> tuple[str, float | None]:
+    """ "Les possédés II" -> ("Les possédés", 2); "Dune - Tome 3" -> ("Dune", 3); "Dune" -> ("Dune", None).
+
+    Volume markers only: a year ("1984") or a number inside a title ("Catch 22") is not a volume.
+    """
+    if not text:
+        return "", None
+    s = collapse_ws(text)
+    m = _TRAILING_ROMAN.match(s)
+    if m:
+        n = parse_number(m.group("num"), allow_roman=True, allow_words=False)
+        if n is not None and n <= 20:
+            return m.group("base").strip(" ,.-–—"), n
+    info = parse_series(s)
+    if (
+        info
+        and info.number is not None
+        and info.marker != "trailing-number"
+        or (info and info.marker == "trailing-number" and not _YEAR.match(str(int(info.number or 0))))
+    ):
+        base = info.name or info.title or s
+        return base, info.number
+    return s, None
+
+
+_END_NUMBER = re.compile(
+    rf"^(?P<base>.*?[A-Za-zÀ-ÿ].*?)[\s,.\-–—]+(?:(?:{_KEYWORDS})\s*)?#?(?P<num>\d{{1,2}}|[IVX]{{1,5}})\s*$",
+    re.I,
+)
+
+
+def strip_end_volume(title: str | None) -> tuple[str, float | None]:
+    """Strict version of split_volume: only a volume marker at the very end of a title
+    ("Les possédés II", "Akira 2", "Dune - Tome 3"); used to group the volumes of one work."""
+    s = collapse_ws(title or "")
+    m = _END_NUMBER.match(s)
+    if not m:
+        return s, None
+    raw = m.group("num")
+    if raw.isalpha() and not raw.isupper():
+        return s, None
+    n = parse_number(raw, allow_roman=True, allow_words=False)
+    return (m.group("base").strip(" ,.-–—"), n) if n is not None and 0 < n <= 99 else (s, None)
+
+
+def volume_marks(*texts: str | None) -> set[float]:
+    """Volume numbers found in titles / file names ({} = no volume information)."""
+    out: set[float] = set()
+    for t in texts:
+        if t:
+            n = split_volume(t)[1]
+            if n is not None:
+                out.add(float(n))
+    return out

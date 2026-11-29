@@ -78,7 +78,7 @@ class ClassificationEngine:
         }  # fmt: skip
         # Books already classified with high confidence in this run, by ISBN and by title + author:
         # another file of the same book (EPUB + PDF, second edition...) reuses that result.
-        self._siblings: dict[str, Classification] = {}
+        self._siblings: dict[str, tuple[Classification, set[float]]] = {}
         self.known_surnames: set[str] = db.known_surnames() if db else set()
 
     # ------------------------------------------------------------------ identity
@@ -115,7 +115,7 @@ class ClassificationEngine:
             cached = self.db.get_classification(book.sha256, key)
             if cached is not None:
                 if cached.llm_used:
-                    self._register_sibling(cached)
+                    self._register_sibling(cached, book)
                 with self._lock:
                     self.stats["cached"] = self.stats.get("cached", 0) + 1
                 return cached
@@ -147,7 +147,7 @@ class ClassificationEngine:
             self.stats["skipped_llm"] += 1
             return best
 
-        found = self._find_sibling(best)
+        found = self._find_sibling(best, book)
         if found is not None:
             sibling, by_isbn = found
             reused = self._decide(book, self._with_sibling(fields, sibling, by_isbn), extra, None, level=0)
@@ -188,7 +188,7 @@ class ClassificationEngine:
             )
             with self._lock:
                 self.stats["llm_books"] += 1
-            self._register_sibling(best)
+            self._register_sibling(best, book)
         return best
 
     # ------------------------------------------------------------------ same book, other file
@@ -206,23 +206,42 @@ class ClassificationEngine:
                 keys.append(f"ta:{tk}|{surname_translit_key(c.authors[0])}|{c.language or ''}")
         return keys
 
-    def _register_sibling(self, c: Classification) -> None:
+    @staticmethod
+    def _volume_marks(c: Classification, book: BookFile) -> set[float]:
+        import os
+
+        from epub_librarian.metadata.series import volume_marks
+
+        marks = volume_marks(c.title, os.path.splitext(book.filename)[0])
+        if c.series_number is not None:
+            marks.add(float(c.series_number))
+        return marks
+
+    def _register_sibling(self, c: Classification, book: BookFile) -> None:
         if c.confidence < self.config.confidence.automatic:
             return
+        marks = self._volume_marks(c, book)
         with self._lock:
             for k in self._sibling_keys(c):
-                self._siblings.setdefault(k, c)
+                self._siblings.setdefault(k, (c, marks))
 
-    def _find_sibling(self, c: Classification) -> tuple[Classification, bool] | None:
-        """Returns (sibling, matched_by_isbn)."""
+    def _find_sibling(self, c: Classification, book: BookFile) -> tuple[Classification, bool] | None:
+        """Returns (sibling, matched_by_isbn). Two volumes of one work (same ISBN for the set,
+        same title) are never siblings."""
         # Only trust the title / author keys of this file when they are reasonably sure.
         if c.confidences.get("title", 0) < 0.6 or c.confidences.get("authors", 0) < 0.6:
             keys = [k for k in self._sibling_keys(c) if k.startswith("isbn:")]
         else:
             keys = self._sibling_keys(c)
+        mine = self._volume_marks(c, book)
         with self._lock:
-            hit = next((k for k in keys if k in self._siblings), None)
-            return (self._siblings[hit], hit.startswith("isbn:")) if hit else None
+            for k in keys:
+                if k in self._siblings:
+                    sib, marks = self._siblings[k]
+                    if mine and marks and not (mine & marks):
+                        continue
+                    return sib, k.startswith("isbn:")
+        return None
 
     @staticmethod
     def _with_sibling(fields: Fields, s: Classification, by_isbn: bool) -> Fields:

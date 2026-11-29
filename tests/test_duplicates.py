@@ -48,12 +48,20 @@ def test_translation_is_probable_semantic_duplicate():
 
 def test_isbn_match():
     books = [_b("/a/1.epub", "h1"), _b("/a/2.epub", "h2")]
-    cls = {
-        "h1": _c("Titre A", ["X, Y"], isbn="9782070360536"),
-        "h2": _c("Autre titre", ["Z, W"], isbn="9782070360536"),
-    }
+    cls = {"h1": _c("Fondation", ["Asimov, Isaac"], isbn="9782070360536"),
+           "h2": _c("Fondation (poche)", ["Asimov, I."], isbn="9782070360536")}  # fmt: skip
     g = detect_duplicates(books, cls)
     assert g[0].kind == "isbn" and g[0].confidence == 0.97
+
+
+def test_same_isbn_but_different_books_is_not_a_duplicate():
+    """ISBNs in ebook metadata are often copied from another book."""
+    books = [_b("/a/1.epub", "h1"), _b("/a/2.epub", "h2")]
+    cls = {
+        "h1": _c("Titre A", ["X, Y"], isbn="9782070360536"),
+        "h2": _c("Autre chose", ["Z, W"], isbn="9782070360536"),
+    }
+    assert detect_duplicates(books, cls) == []
 
 
 def test_series_volumes_are_not_duplicates():

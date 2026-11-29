@@ -17,8 +17,17 @@ from epub_librarian.classifier.fusion import combine_final
 from epub_librarian.core.models import BookFile, Classification
 from epub_librarian.core.text import fold
 from epub_librarian.metadata.authors import surname_translit_key
-from epub_librarian.metadata.series import parse_series
+from epub_librarian.metadata.series import split_volume, strip_end_volume
 from epub_librarian.metadata.titles import clean_title, title_key
+
+
+def _base_title(title: str | None) -> tuple[str, float | None]:
+    """ "Les possédés II" -> ("Les possédés", 2). Only for titles of 2+ words: "Richard III" or
+    "Henri IV" are titles, not volume 3 / 4 of "Richard" / "Henri"."""
+    base, n = strip_end_volume(title)
+    if n is not None and len(base.split()) >= 2:
+        return base, n
+    return title or "", None
 
 
 def _key(c: Classification) -> tuple[str, str, str] | None:
@@ -27,14 +36,13 @@ def _key(c: Classification) -> tuple[str, str, str] | None:
     author = surname_translit_key(c.authors[0])
     if c.series:
         return ("series", fold(c.series), author)
-    return ("title", title_key(c.title), author)
+    return ("title", title_key(_base_title(c.title)[0]), author)
 
 
 def _hint_from_name(path: str) -> float | None:
     import os
 
-    info = parse_series(clean_title(os.path.splitext(os.path.basename(path))[0]) or "")
-    return info.number if info else None
+    return split_volume(clean_title(os.path.splitext(os.path.basename(path))[0]) or "")[1]
 
 
 def harmonize(books: list[BookFile], classifications: dict[str, Classification]) -> dict[str, Classification]:
@@ -47,6 +55,16 @@ def harmonize(books: list[BookFile], classifications: dict[str, Classification])
         k = _key(c)
         if k is not None:
             groups[k].setdefault(b.sha256, b)  # one vote per distinct file content
+    # What each author usually writes: breaks ties inside a group ("Les possédés" I: Fantasy?
+    # II: Littérature générale -> Dostoïevski's other books decide).
+    prior: dict[str, dict[tuple[str, str | None], float]] = defaultdict(lambda: defaultdict(float))
+    for b in books:
+        c = classifications.get(b.sha256)
+        if c is not None and c.authors and c.book_type != "unknown" and b.is_valid:
+            prior[surname_translit_key(c.authors[0])][(c.book_type, c.genre)] += c.confidences.get(
+                "genre", c.confidence
+            )
+
     for key, members in groups.items():
         if len(members) < 2:
             continue
@@ -57,13 +75,24 @@ def harmonize(books: list[BookFile], classifications: dict[str, Classification])
                 continue
             weight = 10.0 if c.user_edited else c.confidences.get("genre", c.confidence) or 0.1
             votes[(c.book_type, c.genre)] += weight
+        author_prior = prior.get(key[2], {})
+        total = sum(author_prior.values()) or 1.0
+        for k in list(votes):
+            votes[k] += 0.5 * author_prior.get(k, 0.0) / total
         winner = max(votes.items(), key=lambda kv: kv[1])[0] if votes else None
 
-        # Volumes without series metadata ("01 - Watchmen"): numbers from the file names.
+        # Volumes without series metadata ("01 - Watchmen", "Les possédés" + "Les possédés II"):
+        # numbers from the titles, then from the file names.
         hints: dict[str, float | None] = {}
+        base_title = None
         if key[0] == "title":
-            hints = {sha: (cls[sha].series_number if cls[sha].series_number is not None else _hint_from_name(b.path))
-                     for sha, b in members.items()}  # fmt: skip
+            for sha, b in members.items():
+                c = cls[sha]
+                base, n = _base_title(c.title)
+                base_title = base_title or base
+                if n is None:
+                    n = c.series_number if c.series_number is not None else _hint_from_name(b.path)
+                hints[sha] = n
             numbers = [h for h in hints.values() if h is not None]
             if len(numbers) != len(members) or len(set(numbers)) != len(numbers):
                 hints = {}
@@ -85,9 +114,12 @@ def harmonize(books: list[BookFile], classifications: dict[str, Classification])
                 new.warnings.append(f"Genre aligné sur les autres tomes de « {c.series or c.title} »")
                 changed = True
             if hints and not c.series:
-                new.series, new.series_number = c.title, hints[sha]
+                new.title = base_title or c.title
+                new.series, new.series_number = new.title, hints[sha]
                 new.confidences["series"] = new.confidences["series_number"] = 0.9
-                new.warnings.append(f"Tome {hints[sha]:g} de « {c.title} » (déduit des noms de fichiers)")
+                new.warnings.append(
+                    f"Tome {hints[sha]:g} de « {new.title} » (déduit des titres / noms de fichiers)"
+                )
                 changed = True
             if changed:
                 if new.genre != c.genre or new.book_type != c.book_type:

@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import math
 import os
-import re
 from collections import defaultdict
 
 from epub_librarian.config.settings import DuplicateSettings
 from epub_librarian.core.models import BookFile, Classification, DuplicateGroup
 from epub_librarian.core.text import similarity
 from epub_librarian.metadata.authors import authors_match, surname_translit_key
+from epub_librarian.metadata.series import volume_marks
 from epub_librarian.metadata.titles import title_key
 
 
@@ -64,15 +64,23 @@ def quality_score(book: BookFile, library_root: str | None = None) -> float:
     return round(s, 3)
 
 
-def _numbers(title: str | None) -> set[str]:
-    return set(re.findall(r"\d+", title or ""))
+def _marks(b: BookFile, c: Classification) -> set[float]:
+    """Volume numbers known for a file: title, file name, series index."""
+    marks = volume_marks(c.title, os.path.splitext(os.path.basename(b.path))[0])
+    if c.series_number is not None:
+        marks.add(float(c.series_number))
+    return marks
 
 
-def _compatible(a: Classification, b: Classification) -> bool:
-    """Volumes 1 and 2 of a series are never duplicates."""
+def _compatible(
+    a: Classification, b: Classification, ma: set[float] | None = None, mb: set[float] | None = None
+) -> bool:
+    """Volumes 1 and 2 of a work are never duplicates ("Les possédés I" / "Les possédés II")."""
     if a.series_number is not None and b.series_number is not None and a.series_number != b.series_number:
         return False
-    if _numbers(a.title) != _numbers(b.title):
+    ma = ma if ma is not None else volume_marks(a.title)
+    mb = mb if mb is not None else volume_marks(b.title)
+    if ma and mb and not (ma & mb):
         return False
     return True
 
@@ -107,6 +115,7 @@ def detect_duplicates(
     if settings.detect_probable:
         shas = [s for s in by_sha if by_sha[s][0].is_valid and s in classifications]
         cls = {s: classifications[s] for s in shas}
+        marks = {s: _marks(by_sha[s][0], cls[s]) for s in shas}
         # 1) ISBN
         by_isbn: dict[str, list[str]] = defaultdict(list)
         for s in shas:
@@ -114,7 +123,12 @@ def detect_duplicates(
                 by_isbn[cls[s].isbn].append(s)
         for group in by_isbn.values():
             for other in group[1:]:
-                if _compatible(cls[group[0]], cls[other]):
+                first = cls[group[0]]
+                # ISBNs in ebook metadata are often wrong (copied from another book): titles must agree too.
+                close = similarity(first.title, cls[other].title) >= 0.6 or (
+                    first.original_title and first.original_title == cls[other].original_title
+                )
+                if close and _compatible(first, cls[other], marks[group[0]], marks[other]):
                     link(group[0], other, 0.97, "isbn")
         # 2) same title + same author, then fuzzy titles inside the same surname bucket
         buckets: dict[str, list[str]] = defaultdict(list)
@@ -130,7 +144,9 @@ def detect_duplicates(
                 )
                 for b in members[i + 1 :]:
                     cb = cls[b]
-                    if not authors_match(ca.authors[0], cb.authors[0]) or not _compatible(ca, cb):
+                    if not authors_match(ca.authors[0], cb.authors[0]) or not _compatible(
+                        ca, cb, marks[a], marks[b]
+                    ):
                         continue
                     keys_b = {title_key(cb.title)} | (
                         {title_key(cb.original_title)} if cb.original_title else set()

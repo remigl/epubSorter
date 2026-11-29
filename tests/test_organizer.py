@@ -318,3 +318,43 @@ def test_different_works_of_an_author_are_not_merged(tmp_path):
     cls = {"h1": _cls(title="Dune"), "h2": _cls(title="Les Enfants de Dune", genre="fantasy")}
     parts = [p.folder_parts[0] for p in _plan(tmp_path, books, cls).proposals]
     assert parts == ["Science-Fiction", "Fantasy"]
+
+
+def test_les_possedes_volumes_are_not_duplicates_and_stay_together(tmp_path):
+    """Real case: "Les possédés I" (LLM: Fantasy, title without "I") and "Les possédés II"."""
+    from epub_librarian.duplicates.detector import detect_duplicates
+
+    a = _book(tmp_path, "Dostoïevski - Les possédés I.pdf", "h1")
+    b = _book(tmp_path, "Dostoïevski - Les possédés II.pdf", "h2")
+    c = _book(tmp_path, "Crime et Châtiment.epub", "h3")
+    d = _book(tmp_path, "Les Frères Karamazov.epub", "h4")
+    dosto = ["Dostoïevski, Fiodor"]
+    cls = {
+        "h1": _cls(0.96, title="Les possédés", authors=dosto, genre="fantasy", original_title="Бесы",
+                   confidences={"title": 0.96, "authors": 0.96, "type": 0.96, "genre": 0.93}),
+        "h2": _cls(0.93, title="Les possédés II", authors=dosto, genre="literary", original_title="Бесы",
+                   confidences={"title": 0.93, "authors": 0.93, "type": 0.93, "genre": 0.93}),
+        "h3": _cls(0.95, title="Crime et Châtiment", authors=dosto, genre="literary"),
+        "h4": _cls(0.95, title="Les Frères Karamazov", authors=dosto, genre="literary"),
+    }  # fmt: skip
+    for x in (cls["h1"], cls["h2"], cls["h3"]):
+        x.isbn = "9782070360536"  # one ISBN for the whole set (+ a wrong one copied on another book)
+    books = [a, b, c, d]
+    assert detect_duplicates(books, cls) == []  # different volumes, not duplicates
+    plan = _plan(tmp_path, books, cls)
+    p1, p2 = plan.proposals[:2]
+    assert p1.action == p2.action == ProposalAction.MOVE
+    assert (
+        p1.folder_parts == p2.folder_parts == ["Littérature générale", "Fiodor Dostoïevski"]
+    )  # the author decides
+    assert (p1.filename, p2.filename) == ("Les possédés 01.pdf", "Les possédés 02.pdf")
+    assert p2.classification.series == "Les possédés" and p2.classification.series_number == 2
+
+
+def test_kings_are_not_volumes(tmp_path):
+    books = [_book(tmp_path, "Richard II.epub", "h1"), _book(tmp_path, "Richard III.epub", "h2")]
+    shak = ["Shakespeare, William"]
+    cls = {"h1": _cls(title="Richard II", authors=shak, book_type="theatre", genre=None),
+           "h2": _cls(title="Richard III", authors=shak, book_type="theatre", genre=None)}  # fmt: skip
+    names = sorted(p.filename for p in _plan(tmp_path, books, cls).proposals)
+    assert names == ["Richard II.epub", "Richard III.epub"]

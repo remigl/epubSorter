@@ -49,8 +49,11 @@ L'aperçu indique pour chaque livre ce qui sera corrigé.
 Le modèle analyse chaque fichier séparément et peut hésiter entre deux genres pour les tomes d'une même œuvre. Les
 livres d'une même série (ou de même titre et même auteur) reçoivent tous le genre choisi par le groupe : vote pondéré
 par la confiance, votre choix l'emporte toujours. Les tomes sans métadonnées de série (« 01 - Watchmen.epub ») sont
-reconnus grâce aux numéros des noms de fichiers : `Watchmen 01.epub`, `Watchmen 02.epub`… et la série est écrite dans
-les métadonnées. Désactivable : `organization.keep_volumes_together`.
+reconnus grâce aux numéros des titres et des noms de fichiers (« Les possédés » + « Les possédés II »,
+« 01 - Watchmen »…) : `Les possédés 01.pdf`, `Les possédés 02.pdf`, et la série est écrite dans les métadonnées.
+En cas d'hésitation, les autres livres de l'auteur départagent. Deux tomes d'une même œuvre ne sont jamais
+considérés comme des doublons, même s'ils partagent un ISBN ; « Richard II » / « Richard III » restent des titres.
+Désactivable : `organization.keep_volumes_together`.
 
 ## Quitter, réinstaller, mettre à jour
 
