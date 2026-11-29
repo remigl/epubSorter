@@ -19,6 +19,7 @@ from epub_librarian.core.models import (
 )
 from epub_librarian.metadata.series import format_series_number, parse_series
 from epub_librarian.metadata.titles import clean_title
+from epub_librarian.organizer.coherence import harmonize
 from epub_librarian.organizer.naming import author_display, build_filename, folder_name
 from epub_librarian.organizer.sanitize import sanitize_filename
 
@@ -117,6 +118,8 @@ class Planner:
     ) -> Plan:
         conf = self.config.confidence
         dest_root = os.path.abspath(destination)
+        if self.config.organization.keep_volumes_together:
+            classifications = harmonize(books, classifications)
 
         dup_of: dict[str, DuplicateGroup] = {}
         for g in duplicates:

@@ -113,6 +113,12 @@ CREATE TABLE IF NOT EXISTS metadata_backups (
     new_sha        TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS decisions (
+    key         TEXT PRIMARY KEY,   -- "<sha256>:<action>"
+    selected    INTEGER NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key    TEXT PRIMARY KEY,
     value  TEXT
@@ -466,6 +472,20 @@ class Database:
                     new_sha,
                 ),
             )
+
+    # ------------------------------------------------------------------ review decisions (checked / unchecked)
+    def save_decisions(self, decisions: dict[str, bool]) -> None:
+        if not decisions:
+            return
+        ts = now_iso()
+        with self.tx() as c:
+            c.executemany(
+                "INSERT OR REPLACE INTO decisions(key, selected, updated_at) VALUES (?, ?, ?)",
+                [(k, int(v), ts) for k, v in decisions.items()],
+            )
+
+    def get_decisions(self) -> dict[str, bool]:
+        return {r["key"]: bool(r["selected"]) for r in self._all("SELECT key, selected FROM decisions")}
 
     # ------------------------------------------------------------------ settings
     def get_setting(self, key: str, default: str | None = None) -> str | None:

@@ -37,6 +37,8 @@ class OrganizationSettings:
     group_by_series: bool = False  # a folder per series (needs max_depth large enough)
     # One folder per person whatever the spelling (Dostoïevski / Dostoevsky / Dostojewski...)
     unify_authors: bool = True
+    # The volumes of one series (or same title + author) share the same genre folder
+    keep_volumes_together: bool = True
     # Adaptive taxonomy: a genre folder that would hold fewer books than this is merged into
     # the type's "misc" folder, to avoid nearly empty folders. 1 = disabled (default: the
     # controlled taxonomy already bounds the number of folders, and folders stay stable).

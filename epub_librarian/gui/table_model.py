@@ -5,7 +5,14 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, QSortFilterProxyModel, Qt
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QModelIndex,
+    QPersistentModelIndex,
+    QSortFilterProxyModel,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QColor
 
 from epub_librarian.classifier.taxonomy import Taxonomy
@@ -31,12 +38,15 @@ Index = QModelIndex | QPersistentModelIndex
 
 
 class ProposalTableModel(QAbstractTableModel):
+    selection_edited = Signal()  # the user checked / unchecked something (to be saved)
+
     def __init__(self, taxonomy: Taxonomy, palette: dict[str, str], parent: Any = None) -> None:
         super().__init__(parent)
         self.taxonomy = taxonomy
         self.palette = palette
         self.proposals: list[Proposal] = []
         self.destination = ""
+        self.edited: dict[str, Proposal] = {}
 
     # ------------------------------------------------------------------ data
     def set_proposals(self, proposals: list[Proposal], destination: str) -> None:
@@ -149,6 +159,7 @@ class ProposalTableModel(QAbstractTableModel):
                 checked = bool(value)
             p.selected = checked
             self.refresh_row(index.row())
+            self._edited(p)
             return True
         return False
 
@@ -157,6 +168,16 @@ class ProposalTableModel(QAbstractTableModel):
         if p is not None and p.will_change:
             p.selected = selected
             self.refresh_row(row)
+            self._edited(p)
+
+    def _edited(self, p: Proposal) -> None:
+        self.edited[p.source_path] = p
+        self.selection_edited.emit()
+
+    def take_edited(self) -> list[Proposal]:
+        out = list(self.edited.values())
+        self.edited.clear()
+        return out
 
     def selected_count(self) -> int:
         return sum(1 for p in self.proposals if p.selected and p.will_change and p.destination_path)

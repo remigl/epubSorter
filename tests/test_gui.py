@@ -93,7 +93,10 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
     w.validate_current()
     q = w.model.proposal(w.model.row_of(str(src / "sans_titre.epub")))
     assert q.action.value == "move" and q.selected
-    assert q.folder_parts == ["Policier", "Agatha Christie"] and q.filename == "Le Crime de l'Orient-Express.epub"
+    assert (
+        q.folder_parts == ["Policier", "Agatha Christie"]
+        and q.filename == "Le Crime de l'Orient-Express.epub"
+    )
     # validating a LOW decision without editing accepts what is displayed
     row = w.model.row_of(str(src / "IMG_3847.epub"))
     if w.model.proposal(row).action.value == "unsorted":
@@ -110,6 +113,14 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
     for name in ("Karamazov.epub", "Crime et Châtiment.epub"):
         q = w.model.proposal(w.model.row_of(str(src / name)))
         assert q.folder_parts[-1] == "Fédor Dostoïevski"
+
+    # checked / unchecked boxes are saved (restored at the next start)
+    from PySide6.QtCore import Qt
+
+    row = next(r for r, q in enumerate(w.model.proposals) if q.will_change and q.selected)
+    w.model.setData(w.model.index(row, 0), Qt.CheckState.Unchecked.value, Qt.ItemDataRole.CheckStateRole)
+    w._flush_decisions()
+    assert False in service.db.get_decisions().values()
 
     # keyboard-like actions
     w.validate_current()

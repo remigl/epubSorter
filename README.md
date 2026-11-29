@@ -44,6 +44,22 @@ L'aperçu indique pour chaque livre ce qui sera corrigé.
 - Le cache est conservé : un fichier corrigé n'est pas réanalysé par le LLM.
 - Désactivable : *Réglages → Sécurité* (`metadata.write_on_apply`) ou `organize --no-metadata`.
 
+## Séries : les tomes restent ensemble
+
+Le modèle analyse chaque fichier séparément et peut hésiter entre deux genres pour les tomes d'une même œuvre. Les
+livres d'une même série (ou de même titre et même auteur) reçoivent tous le genre choisi par le groupe : vote pondéré
+par la confiance, votre choix l'emporte toujours. Les tomes sans métadonnées de série (« 01 - Watchmen.epub ») sont
+reconnus grâce aux numéros des noms de fichiers : `Watchmen 01.epub`, `Watchmen 02.epub`… et la série est écrite dans
+les métadonnées. Désactivable : `organization.keep_volumes_together`.
+
+## Quitter, réinstaller, mettre à jour
+
+Tout ce qui a été analysé, corrigé et coché est conservé dans le dossier de données de l'utilisateur
+(`%APPDATA%\EPUBLibrarian` : `library.sqlite3`, `config.yaml`, `logs\`), pas dans le dossier du programme. Quitter,
+réinstaller ou passer à une nouvelle version ne fait rien perdre ; une analyse interrompue reprend où elle s'était
+arrêtée. Le cache est lié au contenu des fichiers (empreinte) : déplacer ou renommer un livre ne le fait pas
+réanalyser ; changer de modèle LLM, oui.
+
 ## Un auteur = un dossier
 
 Les livres d'un même auteur ne sont pas toujours signés de la même façon (« Fiodor Dostoïevski »,

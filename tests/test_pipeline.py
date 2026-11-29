@@ -257,3 +257,30 @@ def test_broken_config_falls_back_to_defaults(tmp_path):
     p = tmp_path / "bad.yaml"
     p.write_text("library: [unclosed")
     assert load_config(p).confidence.automatic == 0.9
+
+
+def test_closing_and_reinstalling_keeps_everything(library, tmp_path):
+    """The analysis, the corrections and the checked / unchecked boxes live in the user's data
+    folder (%APPDATA%\\EPUBLibrarian), not in the program folder: nothing is analysed again."""
+    src, dst = library
+    llm = MockProvider(smart_responder)
+    db_path = tmp_path / "appdata" / "library.sqlite3"
+    svc = LibraryService(AppConfig(), Database(db_path), llm)
+    plan = svc.preview(str(src), str(dst))
+    calls = len(llm.calls)
+    high = next(p for p in plan.proposals if p.level.value == "high" and p.selected)
+    low = next(p for p in plan.proposals if p.action == ProposalAction.UNSORTED)
+    high.selected = False  # the user unchecks a book...
+    svc.save_decisions([high])
+    svc.set_overrides(low.sha256, {"title": "Livre identifié", "authors": ["Jean Dupont"], "book_type": "fiction",
+                                   "genre": "crime", "series": None, "series_number": None})  # fmt: skip
+    svc.db.close()
+
+    # ... closes the application, reinstalls it, starts it again (same data folder)
+    svc2 = LibraryService(AppConfig(), Database(db_path), llm)
+    plan2 = svc2.preview(str(src), str(dst))
+    assert len(llm.calls) == calls  # no new LLM call
+    by_path = plan2.by_path()
+    assert by_path[high.source_path].selected is False  # decision kept
+    assert by_path[low.source_path].action == ProposalAction.MOVE  # correction kept
+    assert by_path[low.source_path].folder_parts == ["Policier", "Jean Dupont"]

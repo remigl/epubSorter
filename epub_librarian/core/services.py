@@ -168,6 +168,12 @@ class LibraryService:
         plan = self.planner.build(
             analysis.books, classifications, analysis.duplicates, source or "", destination
         )
+        # Checked / unchecked by the user in a previous session: restored.
+        decisions = self.db.get_decisions()
+        for p in plan.proposals:
+            saved = decisions.get(decision_key(p))
+            if saved is not None and p.will_change:
+                p.selected = saved
         if self.config.metadata.write_on_apply:
             books = {b.path: b for b in analysis.books}
             for p in plan.proposals:
@@ -211,6 +217,9 @@ class LibraryService:
             nc.warnings = [*c.warnings, "Auteur unifié : " + ", ".join(changed)]
             out[sha] = nc
         return out
+
+    def save_decisions(self, proposals: list[Proposal]) -> None:
+        self.db.save_decisions({decision_key(p): p.selected for p in proposals if p.will_change})
 
     def rename_author(self, current: str, new: str, analysis: AnalysisResult | None = None) -> int:
         """Use ``new`` for every spelling of the author currently shown as ``current``. Returns the variants count."""
@@ -504,6 +513,10 @@ class LibraryService:
         if fixed:
             log.warning("%d interrupted operation(s) recovered from the journal", fixed)
         return fixed
+
+
+def decision_key(p: Proposal) -> str:
+    return f"{p.sha256}:{p.action.value}"
 
 
 def speed_summary(stats: dict[str, float]) -> str:

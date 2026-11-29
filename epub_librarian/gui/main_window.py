@@ -8,7 +8,7 @@ import subprocess
 import sys
 from typing import Any
 
-from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, QUrl
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -77,6 +77,10 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self.model = ProposalTableModel(service.taxonomy, theme_mod.colors(self.config.ui.theme), self)
+        self.model.selection_edited.connect(self._schedule_save)
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.timeout.connect(self._flush_decisions)
         self.proxy = ProposalFilter(self)
         self.proxy.setSourceModel(self.model)
         self._build_ui()
@@ -467,7 +471,19 @@ class MainWindow(QMainWindow):
                 return
         self._select_first()
 
+    def _schedule_save(self) -> None:
+        self._save_timer.start(700)
+
+    def _flush_decisions(self) -> None:
+        edited = self.model.take_edited()
+        if edited:
+            try:
+                self.service.save_decisions(edited)
+            except Exception as e:  # pragma: no cover - db issue shown in the journal
+                log.error("Cannot save the review decisions: %s", e)
+
     def _rebuild_plan(self) -> None:
+        self._flush_decisions()
         if self.analysis is None or self.plan is None:
             return
         keep = {p.source_path: p.selected for p in self.plan.proposals}
@@ -559,6 +575,7 @@ class MainWindow(QMainWindow):
     def apply(self) -> None:
         if self.plan is None or self.runner.busy:
             return
+        self._flush_decisions()
         todo = self.plan.selected_changes()
         if not todo:
             return
@@ -755,6 +772,7 @@ class MainWindow(QMainWindow):
                 return
             self.runner.cancel()
             self.runner.wait(15000)
+        self._flush_decisions()
         logging.getLogger(LOGGER_NAME).removeHandler(self._log_handler)
         self._save_config()
         event.accept()

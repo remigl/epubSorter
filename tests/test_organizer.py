@@ -280,3 +280,41 @@ def test_user_confirmation_turns_a_low_decision_into_a_real_destination(tmp_path
     p = _plan(tmp_path, books, {"h1": confirmed}).proposals[0]
     assert p.action == ProposalAction.MOVE and p.selected
     assert p.folder_parts == ["Historique", "Léon Tolstoï"] and p.filename == "Les Cosaques.pdf"
+
+
+def test_watchmen_volumes_stay_together_in_order(tmp_path):
+    """Real case: 10 volumes, the LLM hesitated between comics and science fiction."""
+    books, cls = [], {}
+    genres = {1: ("comics", None, 0.75), 2: ("fiction", "scifi", 0.92), 3: ("fiction", "scifi", 0.92),
+              4: ("fiction", "scifi", 0.92), 5: ("fiction", "scifi", 0.87), 6: ("comics", None, 0.91),
+              7: ("comics", None, 0.75), 9: ("comics", None, 0.91), 10: ("fiction", "scifi", 0.82),
+              11: ("comics", None, 0.75)}  # fmt: skip
+    for n, (btype, genre, conf) in genres.items():
+        b = _book(tmp_path, f"{n:02d} - Watchmen.epub", f"h{n}")
+        books.append(b)
+        cls[b.sha256] = _cls(conf, title="Watchmen", authors=["Moore, Alan", "Gibbons, Dave"], book_type=btype,
+                             genre=genre, confidences={"title": 0.95, "authors": 0.95, "type": conf, "genre": conf})  # fmt: skip
+    plan = _plan(tmp_path, books, cls)
+    folders = {tuple(p.folder_parts) for p in plan.proposals}
+    assert len(folders) == 1, folders  # one single folder
+    names = [os.path.basename(p.destination_path) for p in plan.proposals]
+    assert names == [f"Watchmen {n:02d}.epub" for n in genres]  # volume order kept
+    p1 = plan.proposals[0]
+    assert p1.classification.series == "Watchmen" and p1.classification.series_number == 1
+
+
+def test_user_choice_wins_for_the_whole_series(tmp_path):
+    books = [_book(tmp_path, f"{n:02d} - Watchmen.epub", f"h{n}") for n in (1, 2, 3)]
+    cls = {b.sha256: _cls(0.92, title="Watchmen", authors=["Moore, Alan"]) for b in books}
+    cls["h1"] = _cls(
+        1.0, title="Watchmen", authors=["Moore, Alan"], book_type="comics", genre=None, user_edited=True
+    )
+    parts = {tuple(p.folder_parts) for p in _plan(tmp_path, books, cls).proposals}
+    assert parts == {("Bande dessinée", "Alan Moore")}
+
+
+def test_different_works_of_an_author_are_not_merged(tmp_path):
+    books = [_book(tmp_path, "a.epub", "h1"), _book(tmp_path, "b.epub", "h2")]
+    cls = {"h1": _cls(title="Dune"), "h2": _cls(title="Les Enfants de Dune", genre="fantasy")}
+    parts = [p.folder_parts[0] for p in _plan(tmp_path, books, cls).proposals]
+    assert parts == ["Science-Fiction", "Fantasy"]
