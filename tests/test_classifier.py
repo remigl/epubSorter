@@ -57,14 +57,31 @@ def test_taxonomy_aliases_never_create_new_folders():
     assert t.resolve_genre("Dystopie") == ("fiction", "scifi")
     assert t.resolve_genre("FICTION / Fantasy / Epic") == ("fiction", "fantasy")
     assert t.resolve_genre("Roman policier historique") == ("fiction", "crime")
-    assert t.genre_folder("fiction", "scifi") == "Science-Fiction"
+    assert t.genre_label("fiction", "scifi") == "Science-Fiction"
+    assert t.genre_folder("fiction", "scifi") == "Imaginaire"
     assert t.resolve_type("BD") == "comics"
 
 
 def test_taxonomy_override():
-    t = Taxonomy.from_config({"genres": {"fiction": {"fantasy": {"folder": "Fantastique"}}}})
+    t = Taxonomy.from_config({"genres": {"fiction": {"fantasy": {"folder": "Fantastique"}}}}, "detailed")
     assert t.genre_folder("fiction", "fantasy") == "Fantastique"
     assert t.fingerprint() != Taxonomy().fingerprint()
+    # Grouped folder of the simple mode: placement only, the analyses stay valid.
+    s = Taxonomy.from_config({"genres": {"fiction": {"fantasy": {"shelf": "Fantasy & Merveilleux"}}}})
+    assert s.genre_folder("fiction", "fantasy") == "Fantasy & Merveilleux"
+    assert s.genre_label("fiction", "fantasy") == "Fantasy"
+    assert s.fingerprint() == Taxonomy().fingerprint()
+
+
+def test_simple_mode_has_few_folders_and_keeps_the_analyses():
+    simple, detailed = Taxonomy(), Taxonomy(mode="detailed")
+    assert len(simple.folder_names()) <= 16 < len(detailed.folder_names())
+    assert simple.fingerprint() == detailed.fingerprint() == "b12d2296e79f"  # no re-analysis needed
+    assert {simple.shelf("fiction", g) for g in ("fantasy", "scifi", "horror")} == {"Imaginaire"}
+    assert simple.shelf("fiction", "crime") == simple.shelf("fiction", "thriller") == "Policier & Thriller"
+    assert simple.shelf("comics", None) == simple.shelf("manga", None) == "BD & Manga"
+    assert simple.shelf("nonfiction", None) == "Essais & Divers"
+    assert detailed.shelf("fiction", "fantasy") == "Fantasy"
 
 
 # ---------------------------------------------------------------- engine

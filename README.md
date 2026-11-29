@@ -7,17 +7,17 @@ EPUB Librarian prend un dossier rempli d'EPUB et de PDF mal nommés (`978…epub
 
 ```text
 D:\Bibliotheque\
-├── Fantasy\
-│   └── J.R.R. Tolkien\
-│       ├── La Communauté de l'Anneau.epub
-│       └── Les Deux Tours.epub
-├── Science-Fiction\
+├── Imaginaire\
+│   ├── J.R.R. Tolkien\
+│   │   ├── La Communauté de l'Anneau.epub
+│   │   └── Les Deux Tours.epub
 │   └── Isaac Asimov\
 │       └── Fondation.epub
-├── Littérature générale\
+├── Littérature\
 │   └── Fiodor Dostoïevski\     ← aussi les livres signés « Fyodor Dostoevsky », « Dostojewski »…
 │       └── Crime et Châtiment.pdf
-├── Histoire\
+├── Policier & Thriller\
+├── Histoire & Société\
 ├── Doublons\        ← copies en double (jamais supprimées)
 └── A Trier\         ← livres que le programme n'a pas su identifier avec assez de confiance
 ```
@@ -44,11 +44,51 @@ L'aperçu indique pour chaque livre ce qui sera corrigé.
 - Le cache est conservé : un fichier corrigé n'est pas réanalysé par le LLM.
 - Désactivable : *Réglages → Sécurité* (`metadata.write_on_apply`) ou `organize --no-metadata`.
 
+## Peu de dossiers, des genres stables
+
+Par défaut, les livres sont rangés dans une quinzaine de grands dossiers seulement :
+
+| Dossier | Genres regroupés |
+|---|---|
+| Littérature | littérature générale, historique, aventure, romance (et romans non classés) |
+| Imaginaire | fantasy, science-fiction, fantastique / horreur |
+| Policier & Thriller | policier, thriller |
+| Jeunesse | jeunesse |
+| Histoire & Société | histoire, société / politique |
+| Philosophie & Spiritualité | philosophie, religion |
+| Sciences & Techniques | sciences, informatique |
+| Économie & Business | économie, business |
+| Psychologie & Développement personnel | psychologie, développement personnel, santé |
+| Biographies & Récits | biographies, voyages |
+| Arts & Loisirs | arts, cuisine, loisirs |
+| Essais & Divers | essais non classés |
+| BD & Manga · Poésie & Théâtre · Référence & Manuels | types sans genre |
+
+Le modèle continue d'identifier le genre précis (« Fantasy », « Thriller »…) : il est affiché dans l'aperçu, écrit
+dans les métadonnées du fichier et sert à la recherche, mais une hésitation entre deux genres voisins (Fantasy ou
+Science-Fiction, Policier ou Thriller) ne change plus le dossier. Les analyses déjà faites restent valables : passer
+d'un mode à l'autre ne relance pas le LLM.
+
+Deux garde-fous rendent l'attribution plus robuste :
+
+- les tomes d'une même série votent **par dossier** (voir ci-dessous) ;
+- un livre isolé dont le genre contredit presque tous les autres livres de son auteur (au moins 3 autres livres,
+  80 % dans le même dossier) rejoint ce dossier, sauf si son genre est quasi certain (≥ 97 %) ou que vous l'avez
+  choisi. Une note l'indique dans l'aperçu. Désactivable : `organization.author_genre_consistency`.
+
+Pour retrouver un dossier par genre (Fantasy, Science-Fiction, Policier, Thriller… ~30 dossiers) : *Réglages →
+Organisation → Dossiers de genre → Détaillés* (`organization.genre_folders: detailed`). Un dossier regroupé peut être
+renommé dans `taxonomy` avec la clé `shelf` (ex. `genres: {fiction: {fantasy: {shelf: "Fantasy"}}}`).
+
+Dans la liste, valider ou corriger un livre ne réordonne plus rien : le tri choisi est conservé, le livre validé
+reste à sa place et le suivant est sélectionné. Le tri se refait quand vous cliquez sur un en-tête de colonne.
+
 ## Séries : les tomes restent ensemble
 
 Le modèle analyse chaque fichier séparément et peut hésiter entre deux genres pour les tomes d'une même œuvre. Les
-livres d'une même série (ou de même titre et même auteur) reçoivent tous le genre choisi par le groupe : vote pondéré
-par la confiance, votre choix l'emporte toujours. Les tomes sans métadonnées de série (« 01 - Watchmen.epub ») sont
+livres d'une même série (ou de même titre et même auteur) vont tous dans le dossier choisi par le groupe : vote pondéré
+par la confiance sur les dossiers (des tomes « Fantasy » et « Science-Fiction » sont déjà ensemble dans « Imaginaire »
+et ne sont pas modifiés), votre choix l'emporte toujours. Les tomes sans métadonnées de série (« 01 - Watchmen.epub ») sont
 reconnus grâce aux numéros des titres et des noms de fichiers (« Les possédés » + « Les possédés II »,
 « 01 - Watchmen »…) : `Les possédés 01.pdf`, `Les possédés 02.pdf`, et la série est écrite dans les métadonnées.
 En cas d'hésitation, les autres livres de l'auteur départagent. Deux tomes d'une même œuvre ne sont jamais
@@ -339,7 +379,10 @@ organization:
   group_by_author: true
   group_by_series: false       # dossier de série (augmenter max_depth)
   unify_authors: true          # un seul dossier par auteur, quelle que soit l'orthographe
-  min_books_per_genre: 1       # >1 : fusionne les petits genres dans « Autres genres » / « Divers »
+  genre_folders: simple        # simple : ~15 grands dossiers · detailed : un dossier par genre (~30)
+  author_genre_consistency: true  # un livre isolé suit le dossier de presque tous les livres de son auteur
+  keep_volumes_together: true  # les tomes d'une série vont dans le même dossier
+  min_books_per_genre: 1       # >1 : fusionne les petits dossiers dans « Littérature » / « Essais & Divers »
   mode: move                   # move | copy
   unsorted_folder: A Trier
   duplicates_folder: Doublons

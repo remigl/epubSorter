@@ -81,7 +81,7 @@ class ReviewPanel(QFrame):
         self.number_edit.setMaximumWidth(80)
         self.type_combo = QComboBox()
         for tid in taxonomy.type_ids:
-            self.type_combo.addItem(taxonomy.type_folder(tid) or "Inconnu", tid)
+            self.type_combo.addItem(taxonomy.type_label(tid) or "Inconnu", tid)
         self.genre_combo = QComboBox()
         self.type_combo.currentIndexChanged.connect(self._fill_genres)
 
@@ -155,7 +155,9 @@ class ReviewPanel(QFrame):
         self.genre_combo.clear()
         self.genre_combo.addItem("(aucun)", None)
         for gid in self.taxonomy.genre_ids(tid):
-            self.genre_combo.addItem(self.taxonomy.genre_folder(tid, gid) or gid, gid)
+            folder = self.taxonomy.genre_folder(tid, gid)
+            label = self.taxonomy.genre_label(tid, gid) or gid
+            self.genre_combo.addItem(label if folder in (None, label) else f"{label}  →  {folder}", gid)
         idx = self.genre_combo.findData(current)
         self.genre_combo.setCurrentIndex(max(0, idx))
         self.genre_combo.blockSignals(False)

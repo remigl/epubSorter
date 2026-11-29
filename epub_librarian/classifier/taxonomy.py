@@ -562,9 +562,58 @@ DEFAULT_TAXONOMY: dict[str, Any] = {
 }
 
 
+# "simple" folders (default): ~15 folders. The LLM still chooses among the fine genres above
+# (better accuracy), but neighbours it often confuses share a folder (Fantasy / SF / Fantastique,
+# Policier / Thriller, Histoire / Société...): the shelf does not depend on a coin flip.
+SIMPLE_FOLDERS: dict[str, Any] = {
+    "types": {
+        "comics": "BD & Manga", "manga": "BD & Manga", "poetry": "Poésie & Théâtre", "theatre": "Poésie & Théâtre",
+        "reference": "Référence & Manuels", "textbook": "Référence & Manuels",
+    },
+    "genres": {
+        "fiction": {
+            "literary": "Littérature", "historical": "Littérature", "adventure": "Littérature", "romance": "Littérature",
+            "fantasy": "Imaginaire", "scifi": "Imaginaire", "horror": "Imaginaire",
+            "crime": "Policier & Thriller", "thriller": "Policier & Thriller",
+            "youth": "Jeunesse",
+        },
+        "nonfiction": {
+            "history": "Histoire & Société", "society": "Histoire & Société",
+            "philosophy": "Philosophie & Spiritualité", "religion": "Philosophie & Spiritualité",
+            "science": "Sciences & Techniques", "computing": "Sciences & Techniques",
+            "economics": "Économie & Business",
+            "psychology": "Psychologie & Développement personnel", "selfhelp": "Psychologie & Développement personnel",
+            "health": "Psychologie & Développement personnel",
+            "biography": "Biographies & Récits", "travel": "Biographies & Récits",
+            "arts": "Arts & Loisirs", "cooking": "Arts & Loisirs", "hobbies": "Arts & Loisirs",
+        },
+    },
+    "misc": {"fiction": "Littérature", "nonfiction": "Essais & Divers"},
+}  # fmt: skip
+
+# Fingerprint of the default taxonomy before the folder modes existed: kept so that the analyses
+# already cached stay valid (only folder names changed, not the genres the LLM chooses from).
+_LEGACY_FINGERPRINT = "b12d2296e79f"
+
+
+def _core(data: dict[str, Any]) -> str:
+    """What the classification depends on: ids, labels (shown to the LLM) and aliases; not the
+    grouped folders of the simple mode, which only change the placement."""
+
+    def entry(v: dict[str, Any]) -> list[Any]:
+        return [v.get("folder"), v.get("aliases", [])]
+
+    core = {
+        "types": {t: entry(v) for t, v in data["types"].items()},
+        "genres": {t: {g: entry(v) for g, v in gs.items()} for t, gs in data["genres"].items()},
+    }
+    return json.dumps(core, sort_keys=True, ensure_ascii=False)
+
+
 @dataclass
 class Taxonomy:
     data: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(DEFAULT_TAXONOMY))
+    mode: str = "simple"  # "simple" (~15 folders) | "detailed" (one folder per genre, ~30)
 
     def __post_init__(self) -> None:
         self._type_alias: dict[str, str] = {}
@@ -580,11 +629,11 @@ class Taxonomy:
                         self._genre_alias.setdefault(fold(a), (tid, gid))
 
     @classmethod
-    def from_config(cls, overrides: dict[str, Any] | None) -> "Taxonomy":
+    def from_config(cls, overrides: dict[str, Any] | None, mode: str = "simple") -> "Taxonomy":
         data = copy.deepcopy(DEFAULT_TAXONOMY)
         if overrides:
             _deep_merge(data, overrides)
-        return cls(data)
+        return cls(data, mode if mode in ("simple", "detailed") else "simple")
 
     # ------------------------------------------------------------------ lookup
     @property
@@ -599,18 +648,54 @@ class Taxonomy:
     def has_genres(self, type_id: str) -> bool:
         return bool(self.data["genres"].get(type_id))
 
-    def type_folder(self, type_id: str) -> str | None:
+    # Labels: the fine genre ("Fantasy"), used in the interface and written in the metadata.
+    def type_label(self, type_id: str) -> str | None:
         t = self.data["types"].get(type_id)
         return t.get("folder") if t else None
 
-    def genre_folder(self, type_id: str, genre_id: str | None) -> str | None:
+    def genre_label(self, type_id: str, genre_id: str | None) -> str | None:
         if not genre_id:
             return None
         g = self.data["genres"].get(type_id, {}).get(genre_id)
         return g.get("folder") if g else None
 
+    # Folders: depend on the mode ("Imaginaire" for Fantasy, SF and Fantastique in simple mode).
+    def type_folder(self, type_id: str) -> str | None:
+        label = self.type_label(type_id)
+        if label and self.mode == "simple":
+            own = self.data["types"][type_id].get("shelf")  # user override of the grouped folder
+            return own or SIMPLE_FOLDERS["types"].get(type_id, label)
+        return label
+
+    def genre_folder(self, type_id: str, genre_id: str | None) -> str | None:
+        label = self.genre_label(type_id, genre_id)
+        if label and self.mode == "simple":
+            own = self.data["genres"][type_id][genre_id].get("shelf")  # user override
+            return own or SIMPLE_FOLDERS["genres"].get(type_id, {}).get(genre_id, label)
+        return label
+
     def misc_folder(self, type_id: str) -> str | None:
+        if self.mode == "simple" and type_id in SIMPLE_FOLDERS["misc"]:
+            return SIMPLE_FOLDERS["misc"][type_id]
         return self.data.get("misc_genre_folder", {}).get(type_id)
+
+    def shelf(self, type_id: str, genre_id: str | None) -> str | None:
+        """The first-level folder a book goes to (genre folder, or type folder for BD, Poésie...)."""
+        if self.has_genres(type_id):
+            return self.genre_folder(type_id, genre_id) or self.misc_folder(type_id)
+        return self.type_folder(type_id)
+
+    def folder_names(self) -> list[str]:
+        names: list[str] = []
+        for tid in self.type_ids:
+            if self.has_genres(tid):
+                cand = [self.genre_folder(tid, g) for g in self.genre_ids(tid)] + [self.misc_folder(tid)]
+            else:
+                cand = [self.type_folder(tid)]
+            for n in cand:
+                if n and n not in names:
+                    names.append(n)
+        return names
 
     def genre_type(self, genre_id: str) -> str | None:
         for tid, genres in self.data["genres"].items():
@@ -655,9 +740,13 @@ class Taxonomy:
         return "\n".join(lines)
 
     def fingerprint(self) -> str:
-        return hashlib.sha1(json.dumps(self.data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[
-            :12
-        ]
+        core = _core(self.data)
+        if core == _DEFAULT_CORE:
+            return _LEGACY_FINGERPRINT
+        return hashlib.sha1(core.encode()).hexdigest()[:12]
+
+
+_DEFAULT_CORE = _core(DEFAULT_TAXONOMY)
 
 
 def _deep_merge(base: dict[str, Any], extra: dict[str, Any]) -> None:

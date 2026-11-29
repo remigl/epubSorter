@@ -164,6 +164,18 @@ class SettingsDialog(QDialog):
         frow.addWidget(self.fmt_pdf)
         frow.addStretch(1)
         f.addRow("Formats analysés :", frow)
+        self.genre_folders = QComboBox()
+        self.genre_folders.addItem("Simplifiés (~15 dossiers : Imaginaire, Policier & Thriller…)", "simple")
+        self.genre_folders.addItem(
+            "Détaillés (~30 dossiers : Fantasy, Science-Fiction, Policier, Thriller…)", "detailed"
+        )
+        self.genre_folders.setCurrentIndex(max(0, self.genre_folders.findData(o.genre_folders)))
+        self.author_consistency = _check(
+            "Aligner un livre isolé sur le genre de presque tous les autres livres de son auteur",
+            o.author_genre_consistency,
+        )
+        f.addRow("Dossiers de genre :", self.genre_folders)
+        f.addRow("", self.author_consistency)
         f.addRow("Profondeur maximale :", self.max_depth)
         for cb in (self.g_type, self.g_genre, self.g_author, self.g_series, self.unify):
             f.addRow("", cb)
@@ -352,6 +364,8 @@ class SettingsDialog(QDialog):
         o.group_by_author, o.group_by_series = self.g_author.isChecked(), self.g_series.isChecked()
         o.min_books_per_genre = self.min_genre.value()
         o.unify_authors = self.unify.isChecked()
+        o.genre_folders = self.genre_folders.currentData()
+        o.author_genre_consistency = self.author_consistency.isChecked()
         o.mode = self.mode.currentData()
         o.unsorted_folder = self.unsorted.text().strip() or "A Trier"
         o.duplicates_folder = self.dups.text().strip() or "Doublons"

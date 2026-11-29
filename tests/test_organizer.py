@@ -100,9 +100,9 @@ def _cls(conf=0.95, **kw):
     return Classification(confidence=conf, **base)
 
 
-def _plan(tmp_path, books, cls, dups=None, cfg=None):
+def _plan(tmp_path, books, cls, dups=None, cfg=None, mode="simple"):
     cfg = cfg or AppConfig()
-    return Planner(cfg, Taxonomy()).build(
+    return Planner(cfg, Taxonomy(mode=mode)).build(
         books, cls, dups or [], str(tmp_path / "src"), str(tmp_path / "lib")
     )
 
@@ -117,7 +117,7 @@ def test_plan_levels_and_folders(tmp_path):
     plan = _plan(tmp_path, books, cls)
     a, b, c = plan.proposals
     assert a.level == ConfidenceLevel.HIGH and a.selected
-    assert a.folder_parts == ["Science-Fiction", "Frank Herbert"]  # Genre / Auteur / fichier
+    assert a.folder_parts == ["Imaginaire", "Frank Herbert"]  # Genre / Auteur / fichier
     assert b.level == ConfidenceLevel.REVIEW and not b.selected
     assert c.level == ConfidenceLevel.LOW and c.action == ProposalAction.UNSORTED and not c.selected
     assert c.destination_path.endswith(os.path.join("A Trier", "c.epub"))
@@ -131,11 +131,11 @@ def test_max_depth_and_series_folder(tmp_path):
     books = [_book(tmp_path, "a.epub", "h1")]
     plan = _plan(tmp_path, books, {"h1": _cls(series="Dune", series_number=1)}, cfg=cfg)
     p = plan.proposals[0]
-    assert p.folder_parts == ["Fiction", "Science-Fiction", "Frank Herbert", "Dune"]
+    assert p.folder_parts == ["Fiction", "Imaginaire", "Frank Herbert", "Dune"]
     assert p.filename == "Dune.epub"
     cfg.organization.max_depth = 2
     p = _plan(tmp_path, books, {"h1": _cls(series="Dune", series_number=1)}, cfg=cfg).proposals[0]
-    assert p.folder_parts == ["Fiction", "Science-Fiction"]
+    assert p.folder_parts == ["Fiction", "Imaginaire"]
 
 
 def test_uncertain_series_number_not_used(tmp_path):
@@ -148,7 +148,7 @@ def test_uncertain_series_number_not_used(tmp_path):
 
 def test_collisions_get_suffix_and_existing_files_are_never_targets(tmp_path):
     books = [_book(tmp_path, "a.epub", "h1"), _book(tmp_path, "b.epub", "h2")]
-    existing = tmp_path / "lib" / "Science-Fiction" / "Frank Herbert" / "Dune.epub"
+    existing = tmp_path / "lib" / "Imaginaire" / "Frank Herbert" / "Dune.epub"
     existing.parent.mkdir(parents=True)
     existing.write_bytes(b"another book")
     plan = _plan(tmp_path, books, {"h1": _cls(), "h2": _cls()})
@@ -159,7 +159,7 @@ def test_collisions_get_suffix_and_existing_files_are_never_targets(tmp_path):
 
 def test_identical_file_already_in_library(tmp_path):
     books = [_book(tmp_path, "a.epub", "h1")]
-    existing = tmp_path / "lib" / "Science-Fiction" / "Frank Herbert" / "Dune.epub"
+    existing = tmp_path / "lib" / "Imaginaire" / "Frank Herbert" / "Dune.epub"
     existing.parent.mkdir(parents=True)
     existing.write_bytes(open(books[0].path, "rb").read())
     import hashlib
@@ -170,7 +170,7 @@ def test_identical_file_already_in_library(tmp_path):
 
 
 def test_already_in_place(tmp_path):
-    lib = tmp_path / "lib" / "Science-Fiction" / "Frank Herbert"
+    lib = tmp_path / "lib" / "Imaginaire" / "Frank Herbert"
     lib.mkdir(parents=True)
     f = lib / "Dune.epub"
     f.write_bytes(b"x")
@@ -207,7 +207,7 @@ def test_adaptive_genre_folders(tmp_path):
         "h1": _cls(title="Dune 2"),
         "h2": _cls(title="Le Hobbit", authors=["Tolkien, J.R.R."], genre="fantasy"),
     }
-    parts = [p.folder_parts for p in _plan(tmp_path, books, cls, cfg=cfg).proposals]
+    parts = [p.folder_parts for p in _plan(tmp_path, books, cls, cfg=cfg, mode="detailed").proposals]
     assert parts[0][0] == "Science-Fiction"
     assert parts[2][0] == "Autres romans"  # a single fantasy book does not create a folder
 
@@ -232,7 +232,7 @@ def test_types_without_genres_are_the_first_level(tmp_path):
     p = _plan(
         tmp_path, books, {"h1": _cls(book_type="poetry", genre=None, authors=["Baudelaire, Charles"])}
     ).proposals[0]
-    assert p.folder_parts == ["Poésie", "Charles Baudelaire"]
+    assert p.folder_parts == ["Poésie & Théâtre", "Charles Baudelaire"]
 
 
 def test_old_config_files_switch_to_genre_author():
@@ -279,7 +279,7 @@ def test_user_confirmation_turns_a_low_decision_into_a_real_destination(tmp_path
     assert confirmed.confidence == 1.0
     p = _plan(tmp_path, books, {"h1": confirmed}).proposals[0]
     assert p.action == ProposalAction.MOVE and p.selected
-    assert p.folder_parts == ["Historique", "Léon Tolstoï"] and p.filename == "Les Cosaques.pdf"
+    assert p.folder_parts == ["Littérature", "Léon Tolstoï"] and p.filename == "Les Cosaques.pdf"
 
 
 def test_watchmen_volumes_stay_together_in_order(tmp_path):
@@ -310,13 +310,13 @@ def test_user_choice_wins_for_the_whole_series(tmp_path):
         1.0, title="Watchmen", authors=["Moore, Alan"], book_type="comics", genre=None, user_edited=True
     )
     parts = {tuple(p.folder_parts) for p in _plan(tmp_path, books, cls).proposals}
-    assert parts == {("Bande dessinée", "Alan Moore")}
+    assert parts == {("BD & Manga", "Alan Moore")}
 
 
 def test_different_works_of_an_author_are_not_merged(tmp_path):
     books = [_book(tmp_path, "a.epub", "h1"), _book(tmp_path, "b.epub", "h2")]
     cls = {"h1": _cls(title="Dune"), "h2": _cls(title="Les Enfants de Dune", genre="fantasy")}
-    parts = [p.folder_parts[0] for p in _plan(tmp_path, books, cls).proposals]
+    parts = [p.folder_parts[0] for p in _plan(tmp_path, books, cls, mode="detailed").proposals]
     assert parts == ["Science-Fiction", "Fantasy"]
 
 
@@ -344,9 +344,7 @@ def test_les_possedes_volumes_are_not_duplicates_and_stay_together(tmp_path):
     plan = _plan(tmp_path, books, cls)
     p1, p2 = plan.proposals[:2]
     assert p1.action == p2.action == ProposalAction.MOVE
-    assert (
-        p1.folder_parts == p2.folder_parts == ["Littérature générale", "Fiodor Dostoïevski"]
-    )  # the author decides
+    assert p1.folder_parts == p2.folder_parts == ["Littérature", "Fiodor Dostoïevski"]  # the author decides
     assert (p1.filename, p2.filename) == ("Les possédés 01.pdf", "Les possédés 02.pdf")
     assert p2.classification.series == "Les possédés" and p2.classification.series_number == 2
 
@@ -358,3 +356,49 @@ def test_kings_are_not_volumes(tmp_path):
            "h2": _cls(title="Richard III", authors=shak, book_type="theatre", genre=None)}  # fmt: skip
     names = sorted(p.filename for p in _plan(tmp_path, books, cls).proposals)
     assert names == ["Richard II.epub", "Richard III.epub"]
+
+
+def test_volumes_in_the_same_folder_keep_their_own_genre(tmp_path):
+    """Simple mode: Fantasy and Science-Fiction volumes all go to "Imaginaire", nothing to align."""
+    books = [_book(tmp_path, f"{n:02d} - Hyperion.epub", f"h{n}") for n in (1, 2)]
+    cls = {"h1": _cls(0.9, title="Hyperion", authors=["Simmons, Dan"], genre="scifi"),
+           "h2": _cls(0.9, title="Hyperion", authors=["Simmons, Dan"], genre="fantasy")}  # fmt: skip
+    plan = _plan(tmp_path, books, cls)
+    assert {tuple(p.folder_parts) for p in plan.proposals} == {("Imaginaire", "Dan Simmons")}
+    assert [p.classification.genre for p in plan.proposals] == ["scifi", "fantasy"]
+    assert not any("aligné" in w for p in plan.proposals for w in p.classification.warnings)
+
+
+def _dosto(tmp_path, odd_conf, user_edited=False):
+    titles = ["Crime et Châtiment", "Les Frères Karamazov", "L'Idiot", "Les Nuits blanches"]
+    books = [_book(tmp_path, f"{t}.epub", f"h{i}") for i, t in enumerate(titles)]
+    cls = {f"h{i}": _cls(0.95, title=t, authors=["Dostoïevski, Fiodor"], genre="literary")
+           for i, t in enumerate(titles)}  # fmt: skip
+    books.append(_book(tmp_path, "Le Joueur.epub", "hx"))
+    cls["hx"] = _cls(0.85, title="Le Joueur", authors=["Dostoïevski, Fiodor"], genre="crime",
+                     user_edited=user_edited,
+                     confidences={"title": 0.95, "authors": 0.95, "type": 0.95, "genre": odd_conf})  # fmt: skip
+    return {os.path.basename(p.source_path): p for p in _plan(tmp_path, books, cls).proposals}
+
+
+def test_an_isolated_book_follows_its_author(tmp_path):
+    p = _dosto(tmp_path, 0.8)["Le Joueur.epub"]
+    assert p.folder_parts == ["Littérature", "Fiodor Dostoïevski"]
+    assert any("autres livres de l'auteur" in w for w in p.classification.warnings)
+
+
+def test_author_alignment_respects_certain_and_user_genres(tmp_path):
+    assert _dosto(tmp_path, 0.99)["Le Joueur.epub"].folder_parts[0] == "Policier & Thriller"
+    assert _dosto(tmp_path, 0.8, user_edited=True)["Le Joueur.epub"].folder_parts[0] == "Policier & Thriller"
+    cfg = AppConfig()
+    cfg.organization.author_genre_consistency = False
+    books = [_book(tmp_path, "a.epub", "h1")]
+    assert _plan(tmp_path, books, {"h1": _cls()}, cfg=cfg).proposals[0].folder_parts[0] == "Imaginaire"
+
+
+def test_an_author_with_few_books_is_not_used(tmp_path):
+    books = [_book(tmp_path, "a.epub", "h1"), _book(tmp_path, "b.epub", "h2")]
+    cls = {"h1": _cls(title="Dune"), "h2": _cls(0.85, title="Autre", genre="crime",
+                                                 confidences={"genre": 0.7})}  # fmt: skip
+    parts = [p.folder_parts[0] for p in _plan(tmp_path, books, cls).proposals]
+    assert parts == ["Imaginaire", "Policier & Thriller"]

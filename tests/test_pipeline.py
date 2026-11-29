@@ -75,16 +75,16 @@ def test_full_cycle_never_loses_a_book(library, service):
     p = by_name["Tolkien - LOTR.epub"]
     assert p.destination_path.endswith(
         os.path.join(
-            "Fantasy",
+            "Imaginaire",
             "J.R.R. Tolkien",
             "La Communauté de l'Anneau.epub",
         )
     )
-    assert by_name["9782070360536.epub"].folder_parts == ["Science-Fiction", "Isaac Asimov"]
+    assert by_name["9782070360536.epub"].folder_parts == ["Imaginaire", "Isaac Asimov"]
     assert by_name["Fondation (copie).epub"].action == ProposalAction.DUPLICATE
     # "Fiodor Dostoïevski" and "Fyodor Dostoevsky": one author folder
     assert by_name["Crime et Châtiment.epub"].folder_parts == by_name["Karamazov.epub"].folder_parts
-    assert by_name["Karamazov.epub"].folder_parts == ["Littérature générale", "Fiodor Dostoïevski"]
+    assert by_name["Karamazov.epub"].folder_parts == ["Littérature", "Fiodor Dostoïevski"]
     assert by_name["corrompu.epub"].action == ProposalAction.SKIP
     assert by_name["sans_titre.epub"].action == ProposalAction.UNSORTED
 
@@ -162,7 +162,8 @@ def test_overrides_persist(library, service, tmp_path):
     service.set_overrides(book.sha256, {"genre": "thriller"})
     plan = service.build_plan(service.last_analysis, str(dst), str(src))
     p = next(p for p in plan.proposals if p.source_path == book.path)
-    assert "Thriller" in p.folder_parts
+    assert "Policier & Thriller" in p.folder_parts
+    assert p.classification.genre == "thriller"  # the fine genre is kept (metadata, interface)
     res2 = LibraryService(AppConfig(), service.db, MockProvider(smart_responder)).analyze(str(src))
     assert res2.classifications[book.sha256].genre == "thriller"
 
@@ -283,4 +284,4 @@ def test_closing_and_reinstalling_keeps_everything(library, tmp_path):
     by_path = plan2.by_path()
     assert by_path[high.source_path].selected is False  # decision kept
     assert by_path[low.source_path].action == ProposalAction.MOVE  # correction kept
-    assert by_path[low.source_path].folder_parts == ["Policier", "Jean Dupont"]
+    assert by_path[low.source_path].folder_parts == ["Policier & Thriller", "Jean Dupont"]

@@ -80,7 +80,7 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
     w.review.genre_combo.setCurrentIndex(w.review.genre_combo.findData("thriller"))
     w.review.submit()
     p = w.model.proposal(w.model.row_of(str(src / "polar.epub")))
-    assert "Thriller" in p.folder_parts and p.selected
+    assert "Policier & Thriller" in p.folder_parts and p.selected and p.classification.genre == "thriller"
 
     # a LOW confidence book ("A Trier"): correcting + validating gives it its real destination
     row = w.model.row_of(str(src / "sans_titre.epub"))
@@ -94,7 +94,7 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
     q = w.model.proposal(w.model.row_of(str(src / "sans_titre.epub")))
     assert q.action.value == "move" and q.selected
     assert (
-        q.folder_parts == ["Policier", "Agatha Christie"]
+        q.folder_parts == ["Policier & Thriller", "Agatha Christie"]
         and q.filename == "Le Crime de l'Orient-Express.epub"
     )
     # validating a LOW decision without editing accepts what is displayed
@@ -103,6 +103,30 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
         w.table.setCurrentIndex(w.proxy.mapFromSource(w.model.index(row, 3)))
         w.validate_current()
         assert w.model.proposal(w.model.row_of(str(src / "IMG_3847.epub"))).action.value == "move"
+
+    # validating keeps the list as it is: same sort, same rows, the next book becomes current
+    from PySide6.QtCore import Qt as _Qt
+
+    from epub_librarian.gui.table_model import COL_CONF
+
+    w.table.sortByColumn(COL_CONF, _Qt.SortOrder.AscendingOrder)
+
+    def order():
+        return [w.proxy.mapToSource(w.proxy.index(i, 0)).row() for i in range(w.proxy.rowCount())]
+
+    before = order()
+    i = next(
+        i
+        for i, r in enumerate(before[:-1])
+        if w.model.proposal(r).classification is not None and w.model.proposal(r).level.value != "high"
+    )
+    w.table.setCurrentIndex(w.proxy.index(i, 3))
+    w.validate_current()
+    assert order() == before  # the validated book (confidence now 100 %) did not move
+    assert w.table.currentIndex().row() == i + 1
+    assert w.model.proposal(before[i]).classification.user_edited
+    assert w.review.proposal.source_path == w.model.proposal(before[i + 1]).source_path
+    w.table.sortByColumn(-1, _Qt.SortOrder.AscendingOrder)
 
     # rename an author for the whole library (all spellings)
     row = w.model.row_of(str(src / "Karamazov.epub"))

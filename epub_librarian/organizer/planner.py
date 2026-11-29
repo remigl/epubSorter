@@ -81,7 +81,8 @@ class Planner:
             parts.append(type_folder)
         if org.group_by_genre and self.taxonomy.has_genres(cls.book_type):
             gf = self.taxonomy.genre_folder(cls.book_type, cls.genre)
-            if gf is None or genre_counts[(cls.book_type, cls.genre)] < org.min_books_per_genre:
+            shelf = self.taxonomy.shelf(cls.book_type, cls.genre)
+            if gf is None or genre_counts[(cls.book_type, shelf)] < org.min_books_per_genre:
                 gf = self.taxonomy.misc_folder(cls.book_type)
             if gf:
                 parts.append(gf)
@@ -119,7 +120,12 @@ class Planner:
         conf = self.config.confidence
         dest_root = os.path.abspath(destination)
         if self.config.organization.keep_volumes_together:
-            classifications = harmonize(books, classifications)
+            classifications = harmonize(
+                books,
+                classifications,
+                self.taxonomy.shelf,
+                author_consistency=self.config.organization.author_genre_consistency,
+            )
 
         dup_of: dict[str, DuplicateGroup] = {}
         for g in duplicates:
@@ -130,7 +136,7 @@ class Planner:
         for b in books:
             c = classifications.get(b.sha256)
             if c is not None and c.confidence >= conf.review:
-                genre_counts[(c.book_type, c.genre)] += 1
+                genre_counts[(c.book_type, self.taxonomy.shelf(c.book_type, c.genre))] += 1
 
         # Inside a group, extra copies of a byte-identical file are "exact" duplicates.
         self._exact_extra: set[str] = set()

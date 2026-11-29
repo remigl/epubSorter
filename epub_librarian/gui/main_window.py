@@ -176,6 +176,9 @@ class MainWindow(QMainWindow):
         # organisation tab
         self.table = QTableView()
         self.table.setModel(self.proxy)
+        # Rows are sorted / filtered when the user asks (column header, filter buttons), never
+        # while they are being reviewed: a validated book does not jump elsewhere in the list.
+        self.proxy.setDynamicSortFilter(False)
         self.table.setSortingEnabled(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -461,15 +464,40 @@ class MainWindow(QMainWindow):
                 if p.source_path in keep_selection and p.will_change:
                     p.selected = keep_selection[p.source_path]
         self.plan = plan
-        self.model.set_proposals(plan.proposals, plan.destination)
-        self.table.sortByColumn(-1, Qt.SortOrder.AscendingOrder)
+        if keep_selection is not None and self.model.update_proposals(plan.proposals, plan.destination):
+            pass  # rebuilt preview: same rows, same order, sort and scroll kept
+        else:
+            self.model.set_proposals(plan.proposals, plan.destination)
+            if keep_selection is None:  # new analysis: original order
+                self.table.sortByColumn(-1, Qt.SortOrder.AscendingOrder)
+            elif self.proxy.sortColumn() >= 0:  # keep the sort chosen by the user
+                self.proxy.sort(self.proxy.sortColumn(), self.proxy.sortOrder())
         self._update_summary()
-        if current_path:
-            row = self.model.row_of(current_path)
-            if row >= 0:
-                self.table.setCurrentIndex(self.proxy.mapFromSource(self.model.index(row, COL_TITLE)))
-                return
+        if current_path and self._select_path(current_path):
+            return
         self._select_first()
+
+    def _select_path(self, source_path: str) -> bool:
+        row = self.model.row_of(source_path)
+        idx = self.proxy.mapFromSource(self.model.index(row, COL_TITLE)) if row >= 0 else QModelIndex()
+        if not idx.isValid():
+            return False
+        self.table.setCurrentIndex(idx)
+        self.table.selectionModel().select(
+            idx, QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows
+        )
+        self.table.scrollTo(idx)
+        # the row object was replaced by the rebuilt preview: show the new one
+        self.review.set_proposal(self.model.proposal(row), self.plan.destination if self.plan else "")
+        return True
+
+    def _next_path(self) -> str | None:
+        idx = self.table.currentIndex()
+        nxt = self.proxy.index(idx.row() + 1, COL_TITLE) if idx.isValid() else QModelIndex()
+        if not nxt.isValid():
+            return None
+        p = self.model.proposal(self.proxy.mapToSource(nxt).row())
+        return p.source_path if p else None
 
     def _schedule_save(self) -> None:
         self._save_timer.start(700)
@@ -504,12 +532,14 @@ class MainWindow(QMainWindow):
         needs_confirmation = p.classification is not None and (
             p.level.value != "high" or p.action != ProposalAction.MOVE or self.review.has_unsaved_changes()
         ) and p.action not in (ProposalAction.DUPLICATE, ProposalAction.SKIP)  # fmt: skip
+        next_path = self._next_path()  # computed before the preview is rebuilt
         if needs_confirmation:
             self.review.submit()  # -> _on_overrides: plan rebuilt, row re-selected and checked
         elif p.will_change:
             self.model.set_selected(row, True)
         self._update_buttons()
-        self._move_current(1)
+        if not (next_path and self._select_path(next_path)):
+            self._move_current(1)
 
     def ignore_current(self) -> None:
         row = self._current_source_row()

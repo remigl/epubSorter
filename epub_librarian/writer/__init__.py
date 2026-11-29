@@ -51,7 +51,7 @@ class MetadataUpdate:
             index = c.series_number
         subjects: list[str] = []
         if config.metadata.add_genre_subject:
-            label = taxonomy.genre_folder(c.book_type, c.genre) or taxonomy.type_folder(c.book_type)
+            label = taxonomy.genre_label(c.book_type, c.genre) or taxonomy.type_label(c.book_type)
             if label:
                 subjects.append(label)
             subjects += [s for s in c.subgenres[:2] if s and fold(s) != fold(label or "")]

@@ -68,7 +68,7 @@ class LibraryService:
     ) -> None:
         self.config = config
         self.db = db or Database(config.database.path or default_database_path())
-        self.taxonomy = Taxonomy.from_config(config.taxonomy)
+        self.taxonomy = Taxonomy.from_config(config.taxonomy, config.organization.genre_folders)
         self.provider = create_provider(config.llm) if provider == "auto" else provider  # type: ignore[assignment]
         self.planner = Planner(config, self.taxonomy)
         self.last_analysis: AnalysisResult | None = None
@@ -76,7 +76,7 @@ class LibraryService:
 
     def reconfigure(self, config: AppConfig, provider: LocalLLMProvider | None | str = "auto") -> None:
         self.config = config
-        self.taxonomy = Taxonomy.from_config(config.taxonomy)
+        self.taxonomy = Taxonomy.from_config(config.taxonomy, config.organization.genre_folders)
         self.provider = create_provider(config.llm) if provider == "auto" else provider  # type: ignore[assignment]
         self.planner = Planner(config, self.taxonomy)
 

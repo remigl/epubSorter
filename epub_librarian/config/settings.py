@@ -39,6 +39,10 @@ class OrganizationSettings:
     unify_authors: bool = True
     # The volumes of one series (or same title + author) share the same genre folder
     keep_volumes_together: bool = True
+    # A book whose genre disagrees with almost all the other books of its author is aligned
+    author_genre_consistency: bool = True
+    # "simple": ~15 folders (Imaginaire, Policier & Thriller, Histoire & Société...) · "detailed": ~30
+    genre_folders: str = "simple"
     # Adaptive taxonomy: a genre folder that would hold fewer books than this is merged into
     # the type's "misc" folder, to avoid nearly empty folders. 1 = disabled (default: the
     # controlled taxonomy already bounds the number of folders, and folders stay stable).
@@ -203,6 +207,8 @@ class AppConfig:
         o = self.organization
         o.max_depth = max(1, min(int(o.max_depth), 6))
         o.min_books_per_genre = max(1, int(o.min_books_per_genre))
+        if o.genre_folders not in ("simple", "detailed"):
+            o.genre_folders = "simple"
         if o.mode not in ("move", "copy"):
             o.mode = "move"
         n = self.naming

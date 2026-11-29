@@ -55,6 +55,19 @@ class ProposalTableModel(QAbstractTableModel):
         self.destination = destination
         self.endResetModel()
 
+    def update_proposals(self, proposals: list[Proposal], destination: str) -> bool:
+        """Same books in the same order (a rebuilt preview): rows are updated in place, so the
+        sort, the scroll position and the selection of the view do not move. Returns False when a
+        full reset was needed."""
+        same = [p.source_path for p in proposals] == [p.source_path for p in self.proposals]
+        if not same or not proposals:
+            self.set_proposals(proposals, destination)
+            return False
+        self.proposals = list(proposals)
+        self.destination = destination
+        self.dataChanged.emit(self.index(0, 0), self.index(len(self.proposals) - 1, len(COLUMNS) - 1))
+        return True
+
     def proposal(self, row: int) -> Proposal | None:
         return self.proposals[row] if 0 <= row < len(self.proposals) else None
 
