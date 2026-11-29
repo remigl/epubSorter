@@ -82,6 +82,25 @@ def test_main_window_full_flow(qapp, tmp_path, monkeypatch):
     p = w.model.proposal(w.model.row_of(str(src / "polar.epub")))
     assert "Thriller" in p.folder_parts and p.selected
 
+    # a LOW confidence book ("A Trier"): correcting + validating gives it its real destination
+    row = w.model.row_of(str(src / "sans_titre.epub"))
+    assert w.model.proposal(row).action.value == "unsorted"
+    w.table.setCurrentIndex(w.proxy.mapFromSource(w.model.index(row, 3)))
+    w.review.title_edit.setText("Le Crime de l'Orient-Express")
+    w.review.authors_edit.setText("Agatha Christie")
+    w.review.type_combo.setCurrentIndex(w.review.type_combo.findData("fiction"))
+    w.review.genre_combo.setCurrentIndex(w.review.genre_combo.findData("crime"))
+    w.validate_current()
+    q = w.model.proposal(w.model.row_of(str(src / "sans_titre.epub")))
+    assert q.action.value == "move" and q.selected
+    assert q.folder_parts == ["Policier", "Agatha Christie"] and q.filename == "Le Crime de l'Orient-Express.epub"
+    # validating a LOW decision without editing accepts what is displayed
+    row = w.model.row_of(str(src / "IMG_3847.epub"))
+    if w.model.proposal(row).action.value == "unsorted":
+        w.table.setCurrentIndex(w.proxy.mapFromSource(w.model.index(row, 3)))
+        w.validate_current()
+        assert w.model.proposal(w.model.row_of(str(src / "IMG_3847.epub"))).action.value == "move"
+
     # rename an author for the whole library (all spellings)
     row = w.model.row_of(str(src / "Karamazov.epub"))
     w.table.setCurrentIndex(w.proxy.mapFromSource(w.model.index(row, 3)))

@@ -112,10 +112,13 @@ class ReviewPanel(QFrame):
 
         self.btn_validate = QPushButton("✓ Valider  (V)")
         self.btn_validate.setObjectName("primary")
-        self.btn_save = QPushButton("Enregistrer la modification  (Ctrl+S)")
+        self.btn_save = QPushButton("Enregistrer et valider  (Ctrl+S)")
         self.btn_ignore = QPushButton("Ignorer  (I)")
         self.btn_open = QPushButton("Ouvrir le dossier")
         self.btn_validate.clicked.connect(self.validate_requested)
+        self.btn_validate.setToolTip(
+            "Accepte le classement affiché (avec vos modifications) et passe au livre suivant"
+        )
         self.btn_ignore.clicked.connect(self.ignore_requested)
         self.btn_save.clicked.connect(self.submit)
         self.btn_open.clicked.connect(
@@ -232,40 +235,56 @@ class ReviewPanel(QFrame):
         self.title_edit.selectAll()
 
     def submit(self) -> None:
+        """Save = the user confirms what is displayed (edited or not): every field becomes certain.
+
+        The book is then organised with the displayed values, whatever the initial confidence
+        ("A Trier" only applies to decisions the user has not looked at).
+        """
         p = self.proposal
         if p is None or p.classification is None:
             return
         c = p.classification
-        ov: dict[str, Any] = {}
-        title = self.title_edit.text().strip()
-        if title != (c.title or ""):
-            ov["title"] = title or None
         authors = [a.strip() for a in self.authors_edit.text().split(";") if a.strip()]
-        renamed = False
-        if [canonical_author(a) or a for a in authors] != c.authors:
-            if self.author_everywhere.isChecked() and len(authors) == 1 and len(c.authors) == 1:
-                self.author_renamed.emit(c.authors[0], authors[0])
-                renamed = True
-            else:
-                ov["authors"] = authors
-        series = self.series_edit.text().strip()
-        if series != (c.series or ""):
-            ov["series"] = series or None
+        canon = [canonical_author(a) or a for a in authors]
+        if (
+            canon != c.authors
+            and self.author_everywhere.isChecked()
+            and len(authors) == 1
+            and len(c.authors) == 1
+        ):
+            self.author_renamed.emit(c.authors[0], authors[0])
         num_txt = self.number_edit.text().strip().replace(",", ".")
         try:
             num = float(num_txt) if num_txt else None
         except ValueError:
             num = c.series_number
-        if num != c.series_number:
-            ov["series_number"] = num
-        tid = self.type_combo.currentData()
-        if tid != c.book_type:
-            ov["book_type"] = tid
-        gid = self.genre_combo.currentData()
-        if gid != c.genre:
-            ov["genre"] = gid
-        if ov or renamed:
-            self.overrides_submitted.emit(p.sha256, ov)
+        ov: dict[str, Any] = {
+            "title": self.title_edit.text().strip() or None,
+            "authors": authors,
+            "series": self.series_edit.text().strip() or None,
+            "series_number": num,
+            "book_type": self.type_combo.currentData(),
+            "genre": self.genre_combo.currentData(),
+        }
+        if not ov["series"]:
+            ov["series_number"] = None
+        self.overrides_submitted.emit(p.sha256, ov)
+
+    def has_unsaved_changes(self) -> bool:
+        p = self.proposal
+        if p is None or p.classification is None:
+            return False
+        c = p.classification
+        authors = [
+            canonical_author(a.strip()) or a.strip() for a in self.authors_edit.text().split(";") if a.strip()
+        ]
+        return (
+            (self.title_edit.text().strip() or None) != c.title
+            or authors != c.authors
+            or (self.series_edit.text().strip() or None) != c.series
+            or self.type_combo.currentData() != c.book_type
+            or self.genre_combo.currentData() != c.genre
+        )
 
 
 def _section(text: str) -> QLabel:

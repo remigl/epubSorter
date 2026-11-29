@@ -479,11 +479,18 @@ class MainWindow(QMainWindow):
 
     # ================================================================== review actions
     def validate_current(self) -> None:
+        """Accept what is displayed. A low / medium confidence decision (or an edited one) is confirmed
+        field by field, so the book gets its real destination instead of "A Trier"."""
         row = self._current_source_row()
         p = self.model.proposal(row)
         if p is None:
             return
-        if p.will_change:
+        needs_confirmation = p.classification is not None and (
+            p.level.value != "high" or p.action != ProposalAction.MOVE or self.review.has_unsaved_changes()
+        ) and p.action not in (ProposalAction.DUPLICATE, ProposalAction.SKIP)  # fmt: skip
+        if needs_confirmation:
+            self.review.submit()  # -> _on_overrides: plan rebuilt, row re-selected and checked
+        elif p.will_change:
             self.model.set_selected(row, True)
         self._update_buttons()
         self._move_current(1)
@@ -526,13 +533,16 @@ class MainWindow(QMainWindow):
             merged = dict(self.service.db.get_overrides(sha256))
             merged.update(overrides)
             self.service.set_overrides(sha256, merged)
-            log.info("Correction manuelle enregistrée (%s)", ", ".join(overrides))
+            log.info("Classement confirmé manuellement : %s", overrides.get("title") or sha256[:8])
         self._rebuild_plan()
-        row = self._current_source_row()
-        p = self.model.proposal(row)
-        if p is not None and p.will_change:
-            self.model.set_selected(row, True)  # a corrected book is considered validated
-            self._update_buttons()
+        p = None
+        for r, q in enumerate(self.model.proposals):  # even if the active filter now hides it
+            if q.sha256 == sha256 and q.will_change:
+                self.model.set_selected(r, True)  # a confirmed book is validated
+                p = p or q
+        self._update_buttons()
+        if p is not None and p.destination_path and self.plan is not None:
+            self.status.setText(f"Validé : {os.path.relpath(p.destination_path, self.plan.destination)}")
 
     def _on_duplicate_resolution(self, group_id: int, resolution: str) -> None:
         self._rebuild_plan()

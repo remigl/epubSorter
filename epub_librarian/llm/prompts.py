@@ -26,6 +26,9 @@ Rules:
 - "authors": real authors only (no translator / illustrator / publisher), as "First Last", spelled exactly as
   in the metadata when they are given (never translate or re-transliterate a name: "Dostoïevski" stays "Dostoïevski").
 - "type" MUST be one of the type ids below; "genre" MUST be one of the genre ids of that type, or null.
+  fiction = novels, short stories; nonfiction = essays, philosophy, history, science, biographies, self-help...;
+  reference = ONLY dictionaries, encyclopedias, atlases, practical guides; comics / manga = graphic works.
+  A classic essay (Nietzsche, Camus, Machiavel...) is nonfiction / philosophy, not reference nor fiction.
   Put finer labels (e.g. "Cyberpunk", "Space Opera", "Dystopie") in "subgenres", never in "genre".
 - "series" and "series_number" only if the book belongs to a series; series_number is a number.
 - "original_title": original title if the book is a translation, else null.

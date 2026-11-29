@@ -239,7 +239,9 @@ class ClassificationEngine:
         add("type", s.book_type if s.book_type != "unknown" else None, conf.get("type", s.confidence))
         add("genre", s.genre, conf.get("genre", s.confidence))
         add("series", s.series, conf.get("series", 0.0))
-        if s.series and by_isbn:  # two volumes can share a title ("Œuvres complètes"): only an ISBN proves the number
+        if (
+            s.series and by_isbn
+        ):  # two volumes can share a title ("Œuvres complètes"): only an ISBN proves the number
             add("series_number", s.series_number, conf.get("series_number", 0.0))
         add("language", s.language, conf.get("language", 0.0))
         return out

@@ -244,3 +244,39 @@ def test_old_config_files_switch_to_genre_author():
     assert custom.organization.group_by_type and custom.organization.max_depth == 4  # user choice kept
     kept = AppConfig.from_dict({"config_version": 2, "organization": {"max_depth": 3, "group_by_type": True}})
     assert kept.organization.group_by_type
+
+
+def test_same_titles_keep_their_volume_number(tmp_path):
+    books = [_book(tmp_path, f"Akira Book 0{i}.pdf", f"h{i}") for i in (2, 3, 5)]
+    cls = {
+        f"h{i}": _cls(title="Akira", authors=["Otomo, Katsuhiro"], book_type="manga", genre=None)
+        for i in (2, 3, 5)
+    }
+    names = sorted(os.path.basename(p.destination_path) for p in _plan(tmp_path, books, cls).proposals)
+    assert names == ["Akira 02.pdf", "Akira 03.pdf", "Akira 05.pdf"]
+
+
+def test_same_titles_without_numbers_get_a_suffix(tmp_path):
+    books = [_book(tmp_path, "x.epub", "h1"), _book(tmp_path, "y.epub", "h2")]
+    names = sorted(
+        os.path.basename(p.destination_path)
+        for p in _plan(tmp_path, books, {"h1": _cls(), "h2": _cls()}).proposals
+    )
+    assert names == ["Dune (2).epub", "Dune.epub"]
+
+
+def test_user_confirmation_turns_a_low_decision_into_a_real_destination(tmp_path):
+    from epub_librarian.classifier.engine import ClassificationEngine
+
+    books = [_book(tmp_path, "Les Cosaques Tolstoi.pdf", "h1")]
+    low = _cls(0.67, title="Les Cosaques", authors=["Tolstoï, Léon"], genre="historical",
+               confidences={"title": 0.9, "authors": 0.55, "type": 0.9, "genre": 0.86})  # fmt: skip
+    p = _plan(tmp_path, books, {"h1": low}).proposals[0]
+    assert p.action == ProposalAction.UNSORTED
+    eng = ClassificationEngine(AppConfig(), Taxonomy())
+    confirmed = eng.apply_overrides(low, {"title": "Les Cosaques", "authors": ["Léon Tolstoï"], "book_type": "fiction",
+                                          "genre": "historical", "series": None, "series_number": None})  # fmt: skip
+    assert confirmed.confidence == 1.0
+    p = _plan(tmp_path, books, {"h1": confirmed}).proposals[0]
+    assert p.action == ProposalAction.MOVE and p.selected
+    assert p.folder_parts == ["Historique", "Léon Tolstoï"] and p.filename == "Les Cosaques.pdf"

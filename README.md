@@ -210,8 +210,9 @@ puis passe aux métadonnées. Pour trouver la cause :
    a changé (cache par empreinte SHA-256).
 4. **Vérifier** : filtres *Haute / À vérifier / Inconnus / Doublons / Erreurs / Cochés*, recherche, panneau de
    validation avec couverture, champs détectés, confiance par champ, destination et nom proposés.
-5. **Corriger** si besoin (titre, auteurs, série, tome, type, genre) puis *Enregistrer* (Ctrl+S) : la destination est
-   recalculée immédiatement. La correction est mémorisée, l'EPUB n'est pas modifié.
+5. **Corriger** si besoin (titre, auteurs, série, tome, type, genre) puis *Valider* (V) ou *Enregistrer et valider*
+   (Ctrl+S) : valider confirme ce qui est affiché, champ par champ. Même un livre « Inconnu » reçoit alors sa vraie
+   destination au lieu de « A Trier ». La décision est mémorisée.
 6. **Doublons** : pour chaque groupe — *Conserver tous*, *Choisir le meilleur ★* (les autres vont dans `Doublons\`),
    *Ignorer*.
 7. **Appliquer N modifications** : confirmation, puis déplacement sécurisé avec barre de progression.

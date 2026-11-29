@@ -17,6 +17,8 @@ from epub_librarian.core.models import (
     Proposal,
     ProposalAction,
 )
+from epub_librarian.metadata.series import format_series_number, parse_series
+from epub_librarian.metadata.titles import clean_title
 from epub_librarian.organizer.naming import author_display, build_filename, folder_name
 from epub_librarian.organizer.sanitize import sanitize_filename
 
@@ -153,6 +155,7 @@ class Planner:
             cls = classifications.get(b.sha256)
             proposals.append(self._propose(b, cls, dup_of.get(b.path), genre_counts, dest_root))
 
+        self._number_same_titles(proposals)
         self._resolve_collisions(proposals, dest_root)
         return Plan(
             source=os.path.abspath(source), destination=dest_root, proposals=proposals, duplicates=duplicates
@@ -252,6 +255,39 @@ class Planner:
             if len(name) > room:
                 name = build_filename(cls, n, unknown, in_series, use_number, max_len=max(40, room), ext=ext)
         return name
+
+    def _volume_hint(self, p: Proposal) -> float | None:
+        c = p.classification
+        if c is not None and c.series_number is not None:
+            return c.series_number
+        info = parse_series(clean_title(os.path.splitext(os.path.basename(p.source_path))[0]) or "")
+        return info.number if info else None
+
+    def _number_same_titles(self, proposals: list[Proposal]) -> None:
+        """ "Akira Book 02.pdf", "Akira Book 03.pdf" (same title, same folder) -> "Akira 02.pdf", "Akira 03.pdf"
+        rather than "Akira.pdf", "Akira (2).pdf": the volume order stays visible."""
+        groups: dict[str, list[Proposal]] = {}
+        for p in proposals:
+            if p.action == ProposalAction.MOVE and p.destination_path:
+                groups.setdefault(_norm(p.destination_path), []).append(p)
+        pad = self.config.naming.number_padding
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            hints = [self._volume_hint(p) for p in members]
+            known = [h for h in hints if h is not None]
+            if len(set(known)) != len(known) or not known:
+                continue  # no usable / ambiguous numbers: the generic " (2)" suffix will apply
+            for p, h in zip(members, hints, strict=True):
+                if h is None or not p.destination_path:
+                    continue
+                folder, name = os.path.split(p.destination_path)
+                stem, ext = os.path.splitext(name)
+                number = format_series_number(h, pad)
+                new = sanitize_filename(f"{stem} {number}", ext, self.config.naming.max_filename_length)
+                p.destination_path = os.path.join(folder, new)
+                p.filename = new
+                p.notes.append(f"Même titre que d'autres livres : numéro de tome {number} ajouté au nom")
 
     def _resolve_collisions(self, proposals: list[Proposal], dest_root: str) -> None:
         """Two books -> same name: add " (2)". An existing different file is never overwritten."""
